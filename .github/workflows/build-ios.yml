@@ -53,6 +53,13 @@ jobs:
               if old in s:
                   open(p, "w", encoding="utf-8", errors="surrogateescape").write(s.replace(old, "#      include <math.h>"))
                   print("patched", p)
+          # Battery Test for Metal only exists in the GFXBench 4.x Metal test list (gfxbench40/).
+          # The upstream wrapper dir "gfxbench/" has no Metal resources, so build gfxbench40 directly.
+          p = "scripts/build.sh"
+          s = open(p, encoding="utf-8").read()
+          old = "                BENCHMARK_DIR=${WORKSPACE}/gfxbench\n"
+          assert old in s
+          open(p, "w", encoding="utf-8").write(s.replace(old, "                BENCHMARK_DIR=${WORKSPACE}/gfxbench40\n", 1))
           # Poco Delegate.h: assigns a member (_pTarget) that no base class declares; modern clang rejects it
           p = "3rdparty/poco/Foundation/include/Poco/Delegate.h"
           s = open(p, encoding="utf-8").read()
@@ -95,7 +102,7 @@ jobs:
       - name: Generate Xcode project (corporate build, data bundled, no server)
         run: |
           set -o pipefail
-          PRODUCT_VERSION=5.1.5 BUNDLE_DATA=true COMMUNITY_BUILD=false \
+          PRODUCT_VERSION=4.0.0 BUNDLE_DATA=true COMMUNITY_BUILD=false \
           PLATFORM=ios APPLICATION_TYPE=gui \
           ./scripts/build.sh 2>&1 | tee "$RUNNER_TEMP/generate.log"
           find out/build/ios -maxdepth 3 -name "*.xcodeproj"

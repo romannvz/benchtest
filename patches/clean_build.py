@@ -150,4 +150,12 @@ sub("frameworks/cmake-utils/scripts/run_cmake", anchor, block)
 sub("frameworks/cmake-utils/cmake/compiler_flags.cmake",
     'elseif (UNIX)\n    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -s")\n    set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")\n',
     'elseif (UNIX)\n    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")\n        set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -s")\n        set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")\n    endif()\n')
+# ---------------------------------------------------------------------------------------------
+# 9. compiler_flags.cmake picked the GCC branch (-Wno-class-memaccess, -Wno-maybe-uninitialized, -Werror)
+#    for Apple clang, because AppleClang's id is "APPLECLANG", not "CLANG". Select the Clang branch
+#    by the real compiler / platform instead.
+# ---------------------------------------------------------------------------------------------
+sub("frameworks/cmake-utils/cmake/compiler_flags.cmake",
+    "if ( (CXX_COMPILER_ID_UPPER STREQUAL CLANG) OR APPLE)",
+    'if ( (CXX_COMPILER_ID_UPPER MATCHES "CLANG") OR APPLE OR IOS OR CMAKE_SYSTEM_NAME MATCHES "Darwin|iOS")')
 print("clean_build: done")

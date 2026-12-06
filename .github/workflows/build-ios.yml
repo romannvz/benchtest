@@ -99,10 +99,10 @@ jobs:
           set -o pipefail
           PLATFORM=ios ./scripts/build-3rdparty.sh 2>&1 | tee "$RUNNER_TEMP/3rdparty.log"
 
-      - name: Generate Xcode project (corporate build, data bundled, no server)
+      - name: Generate Xcode project (corporate build, no server)
         run: |
           set -o pipefail
-          PRODUCT_VERSION=4.0.0 BUNDLE_DATA=true COMMUNITY_BUILD=false \
+          PRODUCT_VERSION=4.0.0 BUNDLE_DATA=false COMMUNITY_BUILD=false \
           PLATFORM=ios APPLICATION_TYPE=gui \
           ./scripts/build.sh 2>&1 | tee "$RUNNER_TEMP/generate.log" \
             || echo "build.sh stopped (expected: it tries a signed xcarchive); continuing with unsigned build"

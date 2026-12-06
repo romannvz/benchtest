@@ -606,6 +606,7 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
 #import <CoreTelephony/CTTelephonyNetworkInfo.h>
 #import <CoreTelephony/CTCellularData.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
 #import <math.h>
 #import <sys/utsname.h>
@@ -810,10 +811,19 @@ static const int32_t kAPPHIDFieldTemperatureLevel = (15 << 16);
     [m appendFormat:@"battery_monitoring=%d\n", [UIDevice currentDevice].batteryMonitoringEnabled];
     [m appendFormat:@"temperature_sensors_available=%d (private IOHID, experimental)\n", self.hidClient != NULL];
     [m appendString:@"net_wifi_available / net_cellular_available = the interface is up and usable (cellular off or no signal shows 0); net_in_use = what traffic actually goes over\n"];
+    [m appendString:@"bluetooth = CoreBluetooth state (the Control Center toggle still reports on); bluetooth_audio = a Bluetooth audio device is on the output route\n"];
     [m appendString:@"cellular_data_app = Settings > Cellular > this app (not the global cellular switch)\n"];
     [m appendString:@"not_readable_by_apps=battery_health_percent,cycle_count,auto_brightness,true_tone,signal_strength_dbm,background_refresh_per_app\n"];
     [m appendString:@"---\n"];
     [self append:m toFile:[[self documents] stringByAppendingPathComponent:@"context_meta.txt"]];
+}
+
+// Bluetooth audio device on the current output route (headphones, speaker); "none" if the route is not Bluetooth
+- (NSString *)bluetoothAudio {
+    for (AVAudioSessionPortDescription *p in [AVAudioSession sharedInstance].currentRoute.outputs) {
+        if ([p.portType isEqualToString:AVAudioSessionPortBluetoothA2DP] || [p.portType isEqualToString:AVAudioSessionPortBluetoothHFP] || [p.portType isEqualToString:AVAudioSessionPortBluetoothLE]) return @"connected";
+    }
+    return @"none";
 }
 
 - (NSString *)tempText:(double)t {
@@ -826,13 +836,13 @@ static const int32_t kAPPHIDFieldTemperatureLevel = (15 << 16);
     float level = dev.batteryLevel;
     double tBattery = NAN, tMax = NAN;
     [self readTemperatures:&tBattery max:&tMax];
-    NSString *line = [NSString stringWithFormat:@"%@,%.0f,%.0f,%@,%.3f,%d,%@,%@,%d,%d,%@,%@,%d,%d,%@,%@,%@,%@,%.0f\n",
+    NSString *line = [NSString stringWithFormat:@"%@,%.0f,%.0f,%@,%.3f,%d,%@,%@,%d,%d,%@,%@,%d,%d,%@,%@,%@,%@,%@,%.0f\n",
         [self.iso stringFromDate:[NSDate date]], [[NSDate date] timeIntervalSince1970],
         level < 0 ? -1.0 : level * 100.0, [self batteryState],
         [UIScreen mainScreen].brightness, pi.lowPowerModeEnabled, [self thermal],
         self.netInUse ?: @"unknown", self.netWifiAvailable, self.netCellularAvailable,
         [self radio], self.cellularDataApp ?: @"unknown", self.netConstrained, self.netExpensive,
-        self.bluetoothState ?: @"unknown", [self tempText:tBattery], [self tempText:tMax],
+        self.bluetoothState ?: @"unknown", [self bluetoothAudio], [self tempText:tBattery], [self tempText:tMax],
         [self appState], pi.systemUptime];
     [self append:line toFile:self.csvPath];
 }
@@ -851,7 +861,7 @@ static const int32_t kAPPHIDFieldTemperatureLevel = (15 << 16);
 
     self.csvPath = [[self documents] stringByAppendingPathComponent:@"context_log.csv"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:self.csvPath]) {
-        [self append:@"time,epoch_s,battery_pct,battery_state,brightness,low_power_mode,thermal_state,net_in_use,net_wifi_available,net_cellular_available,cellular_radio,cellular_data_app,low_data_mode,expensive_network,bluetooth,temp_battery_c,temp_max_c,app_state,uptime_s\n" toFile:self.csvPath];
+        [self append:@"time,epoch_s,battery_pct,battery_state,brightness,low_power_mode,thermal_state,net_in_use,net_wifi_available,net_cellular_available,cellular_radio,cellular_data_app,low_data_mode,expensive_network,bluetooth,bluetooth_audio,temp_battery_c,temp_max_c,app_state,uptime_s\n" toFile:self.csvPath];
     }
 
     self.monitor = nw_path_monitor_create();

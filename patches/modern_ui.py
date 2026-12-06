@@ -590,6 +590,188 @@ def app_icon():
     print("wrote app icon set (light/dark/tinted)")
 
 
+# ---------------------------------------------------------------- 4i. context log: everything that influences a battery run, sampled every 30 s
+CONTEXT_H = """#import <Foundation/Foundation.h>
+
+/// Writes Documents/context_meta.txt (once per launch) and appends a sample to Documents/context_log.csv every 30 s.
+@interface APPContextLogger : NSObject
++ (instancetype)shared;
+- (void)start;
+@end
+"""
+
+CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
+#import <UIKit/UIKit.h>
+#import <Network/Network.h>
+#import <CoreTelephony/CTTelephonyNetworkInfo.h>
+#import <sys/utsname.h>
+
+@interface APPContextLogger ()
+@property (strong) NSTimer *timer;
+@property (strong) NSString *csvPath;
+@property (strong) NSDateFormatter *iso;
+@property (strong) nw_path_monitor_t monitor;
+@property (strong) NSString *netDescription;
+@property (assign) BOOL netConstrained;
+@property (assign) BOOL netExpensive;
+@property (strong) CTTelephonyNetworkInfo *telephony;
+@end
+
+@implementation APPContextLogger
+
++ (instancetype)shared {
+    static APPContextLogger *inst;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ inst = [[APPContextLogger alloc] init]; });
+    return inst;
+}
+
+- (NSString *)documents {
+    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+}
+
+- (void)append:(NSString *)line toFile:(NSString *)path {
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (fh == nil) {
+        [[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
+        fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    }
+    [fh seekToEndOfFile];
+    [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    [fh closeFile];
+}
+
+- (NSString *)thermal {
+    switch ([NSProcessInfo processInfo].thermalState) {
+        case NSProcessInfoThermalStateNominal: return @"nominal";
+        case NSProcessInfoThermalStateFair: return @"fair";
+        case NSProcessInfoThermalStateSerious: return @"serious";
+        case NSProcessInfoThermalStateCritical: return @"critical";
+    }
+    return @"unknown";
+}
+
+- (NSString *)batteryState {
+    switch ([UIDevice currentDevice].batteryState) {
+        case UIDeviceBatteryStateUnplugged: return @"unplugged";
+        case UIDeviceBatteryStateCharging: return @"charging";
+        case UIDeviceBatteryStateFull: return @"full";
+        default: return @"unknown";
+    }
+}
+
+- (NSString *)appState {
+    switch ([UIApplication sharedApplication].applicationState) {
+        case UIApplicationStateActive: return @"active";
+        case UIApplicationStateInactive: return @"inactive";
+        default: return @"background";
+    }
+}
+
+- (NSString *)radio {
+    NSDictionary *rats = self.telephony.serviceCurrentRadioAccessTechnology;
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *v in rats.allValues) {
+        NSString *s = [v stringByReplacingOccurrencesOfString:@"CTRadioAccessTechnology" withString:@""];
+        if (![out containsObject:s]) [out addObject:s];
+    }
+    return out.count ? [out componentsJoinedByString:@"+"] : @"none";
+}
+
+- (void)writeMeta {
+    struct utsname u;
+    uname(&u);
+    NSProcessInfo *pi = [NSProcessInfo processInfo];
+    UIScreen *sc = [UIScreen mainScreen];
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSMutableString *m = [NSMutableString string];
+    [m appendFormat:@"launch_time=%@\n", [self.iso stringFromDate:[NSDate date]]];
+    [m appendFormat:@"app=%@ %@ (%@)\n", info[@"CFBundleDisplayName"], info[@"CFBundleShortVersionString"], info[@"CFBundleVersion"]];
+    [m appendFormat:@"device_model=%s\n", u.machine];
+    [m appendFormat:@"os=%@ %@\n", [UIDevice currentDevice].systemName, [UIDevice currentDevice].systemVersion];
+    [m appendFormat:@"kernel=%s\n", u.release];
+    [m appendFormat:@"cpu_cores=%lu active=%lu\n", (unsigned long)pi.processorCount, (unsigned long)pi.activeProcessorCount];
+    [m appendFormat:@"physical_memory_mb=%llu\n", pi.physicalMemory / (1024 * 1024)];
+    [m appendFormat:@"uptime_s=%.0f\n", pi.systemUptime];
+    [m appendFormat:@"screen_points=%.0fx%.0f scale=%.1f native_scale=%.1f max_fps=%ld\n", sc.bounds.size.width, sc.bounds.size.height, sc.scale, sc.nativeScale, (long)sc.maximumFramesPerSecond];
+    [m appendFormat:@"brightness_at_launch=%.3f\n", sc.brightness];
+    [m appendFormat:@"low_power_mode=%d\n", pi.lowPowerModeEnabled];
+    [m appendFormat:@"appearance=%@\n", sc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light"];
+    [m appendFormat:@"reduce_motion=%d reduce_transparency=%d bold_text=%d dark_colors=%d\n", UIAccessibilityIsReduceMotionEnabled(), UIAccessibilityIsReduceTransparencyEnabled(), UIAccessibilityIsBoldTextEnabled(), UIAccessibilityDarkerSystemColorsEnabled()];
+    [m appendFormat:@"locale=%@ timezone=%@\n", [NSLocale currentLocale].localeIdentifier, [NSTimeZone localTimeZone].name];
+    [m appendFormat:@"preferred_languages=%@\n", [[NSLocale preferredLanguages] componentsJoinedByString:@","]];
+    [m appendFormat:@"battery_monitoring=%d\n", [UIDevice currentDevice].batteryMonitoringEnabled];
+    [m appendString:@"not_readable_by_apps=battery_health_percent,auto_brightness,true_tone,signal_strength_dbm,bluetooth,background_refresh_per_app\n"];
+    [m appendString:@"---\n"];
+    [self append:m toFile:[[self documents] stringByAppendingPathComponent:@"context_meta.txt"]];
+}
+
+- (void)sample {
+    UIDevice *dev = [UIDevice currentDevice];
+    NSProcessInfo *pi = [NSProcessInfo processInfo];
+    float level = dev.batteryLevel;
+    NSString *line = [NSString stringWithFormat:@"%@,%.0f,%.0f,%@,%.3f,%d,%@,%@,%@,%d,%d,%@,%.0f\n",
+        [self.iso stringFromDate:[NSDate date]], [[NSDate date] timeIntervalSince1970],
+        level < 0 ? -1.0 : level * 100.0, [self batteryState],
+        [UIScreen mainScreen].brightness, pi.lowPowerModeEnabled, [self thermal],
+        self.netDescription ?: @"unknown", [self radio], self.netConstrained, self.netExpensive,
+        [self appState], pi.systemUptime];
+    [self append:line toFile:self.csvPath];
+}
+
+- (void)start {
+    if (self.timer != nil) return;
+    self.iso = [[NSDateFormatter alloc] init];
+    self.iso.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    self.iso.dateFormat = @"yyyy-MM-dd'T'HH:mm:ssZZZZZ";
+    self.telephony = [[CTTelephonyNetworkInfo alloc] init];
+    [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+
+    self.csvPath = [[self documents] stringByAppendingPathComponent:@"context_log.csv"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:self.csvPath]) {
+        [self append:@"time,epoch_s,battery_pct,battery_state,brightness,low_power_mode,thermal_state,network,cellular_radio,low_data_mode,expensive_network,app_state,uptime_s\n" toFile:self.csvPath];
+    }
+
+    self.monitor = nw_path_monitor_create();
+    nw_path_monitor_set_queue(self.monitor, dispatch_get_main_queue());
+    __weak APPContextLogger *weakSelf = self;
+    nw_path_monitor_set_update_handler(self.monitor, ^(nw_path_t path) {
+        NSMutableArray *types = [NSMutableArray array];
+        if (nw_path_uses_interface_type(path, nw_interface_type_wifi)) [types addObject:@"wifi"];
+        if (nw_path_uses_interface_type(path, nw_interface_type_cellular)) [types addObject:@"cellular"];
+        if (nw_path_uses_interface_type(path, nw_interface_type_wired)) [types addObject:@"wired"];
+        APPContextLogger *s = weakSelf;
+        s.netDescription = nw_path_get_status(path) == nw_path_status_satisfied
+            ? (types.count ? [types componentsJoinedByString:@"+"] : @"other") : @"offline";
+        s.netConstrained = nw_path_is_constrained(path);
+        s.netExpensive = nw_path_is_expensive(path);
+    });
+    nw_path_monitor_start(self.monitor);
+
+    [self writeMeta];
+    [self sample];
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:30.0 repeats:YES block:^(NSTimer *t) { [weakSelf sample]; }];
+    [[NSRunLoop mainRunLoop] addTimer:self.timer forMode:NSRunLoopCommonModes];
+}
+
+@end
+"""
+
+
+def context_log():
+    write(f"{APP}/src/Utils/APPContextLogger.h", CONTEXT_H)
+    write(f"{APP}/src/Utils/APPContextLogger.mm", CONTEXT_MM)
+    p = f"{APP}/src/Common/NUIAppDelegate.mm"
+    sub_once(p, "        [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];\n",
+             "        [[UIDevice currentDevice] setBatteryMonitoringEnabled:YES];\n        [[APPContextLogger shared] start];\n")
+    s = read(p)
+    assert "#import" in s
+    first = s.index("#import")
+    write(p, s[:first] + '#import "Utils/APPContextLogger.h"\n' + s[first:])
+    sub_once(f"{APP}/CMakeLists.txt", "-framework SystemConfiguration\"",
+             "-framework SystemConfiguration -framework Network -framework CoreTelephony\"")
+
+
 if __name__ == "__main__":
     assert os.path.isdir(f"{ROOT}/{APP}"), "run from the upstream checkout root"
     theme_xml()
@@ -603,6 +785,7 @@ if __name__ == "__main__":
     polish()
     os_icon()
     app_icon()
+    context_log()
     headers()
     buttons()
     assets()

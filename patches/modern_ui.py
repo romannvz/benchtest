@@ -512,6 +512,84 @@ def polish():
             print("patched", f, len(add), "strings")
 
 
+# ---------------------------------------------------------------- 4g. "Operating system" row: neutral gear instead of the Android robot
+def os_icon():
+    from PIL import Image, ImageDraw
+    import math
+    S, N = 4, 128
+    im = Image.new("RGBA", (N * S, N * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    cx = cy = N * S / 2
+    teeth, r_out, r_in, r_hole = 8, 52 * S, 40 * S, 16 * S
+    d.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in], fill=(255, 255, 255, 255))
+    for i in range(teeth):
+        a = math.radians(i * 360 / teeth)
+        px, py = math.cos(a), math.sin(a)
+        nx, ny = -py, px
+        w = 9 * S
+        pts = [(cx + px * (r_in - 4 * S) + nx * w, cy + py * (r_in - 4 * S) + ny * w),
+               (cx + px * r_out + nx * (w - 2 * S), cy + py * r_out + ny * (w - 2 * S)),
+               (cx + px * r_out - nx * (w - 2 * S), cy + py * r_out - ny * (w - 2 * S)),
+               (cx + px * (r_in - 4 * S) - nx * w, cy + py * (r_in - 4 * S) - ny * w)]
+        d.polygon(pts, fill=(255, 255, 255, 255))
+    d.ellipse([cx - r_hole, cy - r_hole, cx + r_hole, cy + r_hole], fill=(0, 0, 0, 0))
+    out = f"{APP}/res/img/os.png"
+    assert os.path.exists(out)
+    im.resize((N, N), Image.LANCZOS).save(out)
+    print("wrote", out)
+
+
+# ---------------------------------------------------------------- 4h. app icon: GPU chip with a bolt; light / dark / tinted variants (iOS 18+ appearances)
+def app_icon():
+    import json
+    from PIL import Image, ImageDraw
+    N, S = 1024, 2
+
+    def draw(bg1, bg2, line, fill, bolt_c):
+        base = Image.new("RGB", (N, N))
+        px = base.load()
+        for y in range(N):
+            for x in range(N):
+                t = (x + y) / (2 * N - 2)
+                px[x, y] = tuple(int(bg1[i] + (bg2[i] - bg1[i]) * t) for i in range(3))
+        im = base.resize((N * S, N * S))
+        d = ImageDraw.Draw(im)
+
+        def rr(box, r, **k):
+            d.rounded_rectangle([v * S for v in box], r * S, **k)
+        for i in range(5):
+            p = 332 + i * 90
+            for box in [(p - 16, 196, p + 16, 262), (p - 16, 762, p + 16, 828), (196, p - 16, 262, p + 16), (762, p - 16, 828, p + 16)]:
+                rr(box, 10, fill=line)
+        rr((262, 262, 762, 762), 70, outline=line, width=34)
+        rr((322, 322, 702, 702), 36, fill=fill)
+        k, cx, cy = 1.5, 512, 512
+        bolt = [(cx + 8 * k, cy - 80 * k), (cx - 52 * k, cy + 10 * k), (cx - 12 * k, cy + 10 * k),
+                (cx - 30 * k, cy + 80 * k), (cx + 50 * k, cy - 20 * k), (cx + 10 * k, cy - 20 * k)]
+        d.polygon([(x * S, y * S) for x, y in bolt], fill=bolt_c)
+        return im.resize((N, N), Image.LANCZOS)
+
+    dark = draw((16, 24, 48), (38, 70, 150), (255, 255, 255), (76, 141, 255), (255, 255, 255))
+    light = draw((250, 252, 255), (214, 228, 255), (28, 45, 100), (76, 141, 255), (255, 255, 255))
+    tinted = draw((0, 0, 0), (28, 28, 30), (255, 255, 255), (150, 150, 150), (255, 255, 255)).convert("L").convert("RGB")
+
+    d_ = f"{APP}/AppIcon.xcassets/AppIcon.appiconset"
+    for f in os.listdir(d_):
+        if f.endswith(".png"):
+            os.remove(os.path.join(d_, f))
+    light.save(os.path.join(d_, "icon_light.png"))
+    dark.save(os.path.join(d_, "icon_dark.png"))
+    tinted.save(os.path.join(d_, "icon_tinted.png"))
+    base = {"idiom": "universal", "platform": "ios", "size": "1024x1024"}
+    images = [
+        dict(base, filename="icon_light.png"),
+        dict(base, filename="icon_dark.png", appearances=[{"appearance": "luminosity", "value": "dark"}]),
+        dict(base, filename="icon_tinted.png", appearances=[{"appearance": "luminosity", "value": "tinted"}]),
+    ]
+    json.dump({"images": images, "info": {"version": 1, "author": "xcode"}}, open(os.path.join(d_, "Contents.json"), "w"), indent=2)
+    print("wrote app icon set (light/dark/tinted)")
+
+
 if __name__ == "__main__":
     assert os.path.isdir(f"{ROOT}/{APP}"), "run from the upstream checkout root"
     theme_xml()
@@ -523,6 +601,8 @@ if __name__ == "__main__":
     settings()
     test_screen()
     polish()
+    os_icon()
+    app_icon()
     headers()
     buttons()
     assets()

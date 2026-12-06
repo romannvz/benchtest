@@ -34,18 +34,25 @@ jobs:
           new = "execute_process(COMMAND uname -r OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)"
           assert old in s
           open(p, "w", encoding="utf-8").write(s.replace(old, new))
-          # zlib 1.2.8: the fdopen() macro for TARGET_OS_MAC breaks the modern iOS SDK stdio.h
-          p = "3rdparty/zlib/zutil.h"
-          s = open(p, encoding="utf-8").read()
-          old = "define fdopen(fd,mode) NULL /* No fdopen() */"
-          assert old in s
-          open(p, "w", encoding="utf-8").write(s.replace(old, "define ZUTIL_FDOPEN_PATCHED 1"))
+          # zlib (3rdparty/zlib and the copy bundled in Poco): the fdopen() macro for TARGET_OS_MAC
+          # breaks the modern iOS SDK stdio.h
+          import glob
+          n = 0
+          for p in glob.glob("3rdparty/**/zutil.h", recursive=True):
+              s = open(p, encoding="utf-8", errors="surrogateescape").read()
+              old = "define fdopen(fd,mode) NULL /* No fdopen() */"
+              if old in s:
+                  open(p, "w", encoding="utf-8", errors="surrogateescape").write(s.replace(old, "define ZUTIL_FDOPEN_PATCHED 1"))
+                  n += 1
+                  print("patched", p)
+          assert n >= 2, n
           # libpng 1.6.7: <fp.h> is a classic-Mac header that does not exist in the iOS SDK
-          p = "3rdparty/libpng/pngpriv.h"
-          s = open(p, encoding="utf-8").read()
-          old = "#      include <fp.h>"
-          assert old in s
-          open(p, "w", encoding="utf-8").write(s.replace(old, "#      include <math.h>"))
+          for p in glob.glob("3rdparty/**/pngpriv.h", recursive=True):
+              s = open(p, encoding="utf-8", errors="surrogateescape").read()
+              old = "#      include <fp.h>"
+              if old in s:
+                  open(p, "w", encoding="utf-8", errors="surrogateescape").write(s.replace(old, "#      include <math.h>"))
+                  print("patched", p)
           # Poco Delegate.h: assigns a member (_pTarget) that no base class declares; modern clang rejects it
           p = "3rdparty/poco/Foundation/include/Poco/Delegate.h"
           s = open(p, encoding="utf-8").read()

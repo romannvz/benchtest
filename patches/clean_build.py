@@ -142,4 +142,12 @@ block = r'''	set -e
 	if [[ -n $NG_CMAKE_TOOLCHAIN_FILE ]]
 '''
 sub("frameworks/cmake-utils/scripts/run_cmake", anchor, block)
+# ---------------------------------------------------------------------------------------------
+# 8. compiler_flags.cmake: "-s" (strip symbols) is a GCC/linker flag. It was added to the *compile*
+#    flags of every non-Clang-looking build, and Apple clang rejects it under -Werror
+#    ("argument unused during compilation: '-s'"). Strip only with GCC.
+# ---------------------------------------------------------------------------------------------
+sub("frameworks/cmake-utils/cmake/compiler_flags.cmake",
+    'elseif (UNIX)\n    set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -s")\n    set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")\n',
+    'elseif (UNIX)\n    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")\n        set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -s")\n        set(CMAKE_CXX_FLAGS_MINSIZEREL "${CMAKE_CXX_FLAGS_MINSIZEREL} -s")\n    endif()\n')
 print("clean_build: done")

@@ -604,17 +604,47 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
 #import <UIKit/UIKit.h>
 #import <Network/Network.h>
 #import <CoreTelephony/CTTelephonyNetworkInfo.h>
+#import <CoreTelephony/CTCellularData.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+#import <dlfcn.h>
+#import <math.h>
 #import <sys/utsname.h>
 
-@interface APPContextLogger ()
+// Experimental, private IOHID temperature sensors. Resolved at run time with dlsym: if iOS does not
+// hand them to this app (normal for a sideloaded build), the temperature columns simply stay empty.
+typedef CFTypeRef (*APPHIDCreateFn)(CFAllocatorRef);
+typedef int (*APPHIDSetMatchingFn)(CFTypeRef, CFDictionaryRef);
+typedef CFArrayRef (*APPHIDCopyServicesFn)(CFTypeRef);
+typedef CFTypeRef (*APPHIDCopyEventFn)(CFTypeRef, int64_t, int32_t, int64_t);
+typedef double (*APPHIDFloatFn)(CFTypeRef, int32_t);
+typedef CFTypeRef (*APPHIDCopyPropFn)(CFTypeRef, CFStringRef);
+
+static inline BOOL APPIsNaN(double v) { return v != v; }
+
+static const int64_t kAPPHIDEventTemperature = 15;
+static const int32_t kAPPHIDFieldTemperatureLevel = (15 << 16);
+
+@interface APPContextLogger () <CBCentralManagerDelegate>
 @property (strong) NSTimer *timer;
 @property (strong) NSString *csvPath;
 @property (strong) NSDateFormatter *iso;
 @property (strong) nw_path_monitor_t monitor;
-@property (strong) NSString *netDescription;
+@property (strong) NSString *netInUse;
+@property (assign) BOOL netWifiAvailable;
+@property (assign) BOOL netCellularAvailable;
 @property (assign) BOOL netConstrained;
 @property (assign) BOOL netExpensive;
 @property (strong) CTTelephonyNetworkInfo *telephony;
+@property (strong) CTCellularData *cellularData;
+@property (strong) NSString *cellularDataApp;
+@property (strong) CBCentralManager *bluetooth;
+@property (strong) NSString *bluetoothState;
+@property (assign) CFTypeRef hidClient;
+@property (assign) APPHIDCopyServicesFn hidCopyServices;
+@property (assign) APPHIDCopyEventFn hidCopyEvent;
+@property (assign) APPHIDFloatFn hidFloat;
+@property (assign) APPHIDCopyPropFn hidCopyProp;
+@property (strong) NSString *sensorNames;
 @end
 
 @implementation APPContextLogger
@@ -678,6 +708,83 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
     return out.count ? [out componentsJoinedByString:@"+"] : @"none";
 }
 
+// ---- Bluetooth (public CoreBluetooth state; creating the manager shows the one-time permission prompt)
+- (void)centralManagerDidUpdateState:(CBCentralManager *)central {
+    switch (central.state) {
+        case CBManagerStatePoweredOn: self.bluetoothState = @"on"; break;
+        case CBManagerStatePoweredOff: self.bluetoothState = @"off"; break;
+        case CBManagerStateUnauthorized: self.bluetoothState = @"unauthorized"; break;
+        case CBManagerStateUnsupported: self.bluetoothState = @"unsupported"; break;
+        case CBManagerStateResetting: self.bluetoothState = @"resetting"; break;
+        default: self.bluetoothState = @"unknown"; break;
+    }
+}
+
+// ---- Cellular data permission of this app (Settings > Cellular > this app); not the global cellular switch
+- (void)startCellularData {
+    self.cellularDataApp = @"unknown";
+    self.cellularData = [[CTCellularData alloc] init];
+    __weak APPContextLogger *weakSelf = self;
+    self.cellularData.cellularDataRestrictionDidUpdateNotifier = ^(CTCellularDataRestrictedState state) {
+        NSString *v = @"unknown";
+        if (state == kCTCellularDataRestricted) v = @"restricted";
+        else if (state == kCTCellularDataNotRestricted) v = @"allowed";
+        dispatch_async(dispatch_get_main_queue(), ^{ weakSelf.cellularDataApp = v; });
+    };
+}
+
+// ---- Experimental temperature sensors
+- (void)startTemperatureSensors {
+    void *lib = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
+    if (lib == NULL) return;
+    APPHIDCreateFn create = (APPHIDCreateFn)dlsym(lib, "IOHIDEventSystemClientCreate");
+    APPHIDSetMatchingFn setMatching = (APPHIDSetMatchingFn)dlsym(lib, "IOHIDEventSystemClientSetMatching");
+    self.hidCopyServices = (APPHIDCopyServicesFn)dlsym(lib, "IOHIDEventSystemClientCopyServices");
+    self.hidCopyEvent = (APPHIDCopyEventFn)dlsym(lib, "IOHIDServiceClientCopyEvent");
+    self.hidFloat = (APPHIDFloatFn)dlsym(lib, "IOHIDEventGetFloatValue");
+    self.hidCopyProp = (APPHIDCopyPropFn)dlsym(lib, "IOHIDServiceClientCopyProperty");
+    if (create == NULL || setMatching == NULL || self.hidCopyServices == NULL || self.hidCopyEvent == NULL || self.hidFloat == NULL) return;
+    CFTypeRef client = create(kCFAllocatorDefault);
+    if (client == NULL) return;
+    NSDictionary *match = @{ @"PrimaryUsagePage": @(0xff00), @"PrimaryUsage": @(5) };
+    setMatching(client, (__bridge CFDictionaryRef)match);
+    self.hidClient = client;
+}
+
+- (void)readTemperatures:(double *)battery max:(double *)maxTemp {
+    *battery = NAN;
+    *maxTemp = NAN;
+    if (self.hidClient == NULL) return;
+    CFArrayRef services = self.hidCopyServices(self.hidClient);
+    if (services == NULL) return;
+    NSMutableArray *names = self.sensorNames == nil ? [NSMutableArray array] : nil;
+    CFIndex n = CFArrayGetCount(services);
+    for (CFIndex i = 0; i < n; i++) {
+        CFTypeRef svc = CFArrayGetValueAtIndex(services, i);
+        NSString *name = @"";
+        if (self.hidCopyProp != NULL) {
+            CFTypeRef prop = self.hidCopyProp(svc, CFSTR("Product"));
+            if (prop != NULL) {
+                if (CFGetTypeID(prop) == CFStringGetTypeID()) name = [(__bridge NSString *)prop copy];
+                CFRelease(prop);
+            }
+        }
+        CFTypeRef ev = self.hidCopyEvent(svc, kAPPHIDEventTemperature, 0, 0);
+        if (ev == NULL) continue;
+        double t = self.hidFloat(ev, kAPPHIDFieldTemperatureLevel);
+        CFRelease(ev);
+        if (!(t > -20.0 && t < 120.0)) continue;
+        if (names != nil) [names addObject:[NSString stringWithFormat:@"%@=%.1f", name, t]];
+        if (APPIsNaN(*maxTemp) || t > *maxTemp) *maxTemp = t;
+        if ([name rangeOfString:@"battery" options:NSCaseInsensitiveSearch].location != NSNotFound && (APPIsNaN(*battery) || t > *battery)) *battery = t;
+    }
+    CFRelease(services);
+    if (names != nil) {
+        self.sensorNames = names.count ? [names componentsJoinedByString:@";"] : @"none";
+        [self append:[NSString stringWithFormat:@"temperature_sensors_first_read=%@\n", self.sensorNames] toFile:[[self documents] stringByAppendingPathComponent:@"context_meta.txt"]];
+    }
+}
+
 - (void)writeMeta {
     struct utsname u;
     uname(&u);
@@ -701,20 +808,31 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
     [m appendFormat:@"locale=%@ timezone=%@\n", [NSLocale currentLocale].localeIdentifier, [NSTimeZone localTimeZone].name];
     [m appendFormat:@"preferred_languages=%@\n", [[NSLocale preferredLanguages] componentsJoinedByString:@","]];
     [m appendFormat:@"battery_monitoring=%d\n", [UIDevice currentDevice].batteryMonitoringEnabled];
-    [m appendString:@"not_readable_by_apps=battery_health_percent,auto_brightness,true_tone,signal_strength_dbm,bluetooth,background_refresh_per_app\n"];
+    [m appendFormat:@"temperature_sensors_available=%d (private IOHID, experimental)\n", self.hidClient != NULL];
+    [m appendString:@"net_wifi_available / net_cellular_available = the interface is up and usable (cellular off or no signal shows 0); net_in_use = what traffic actually goes over\n"];
+    [m appendString:@"cellular_data_app = Settings > Cellular > this app (not the global cellular switch)\n"];
+    [m appendString:@"not_readable_by_apps=battery_health_percent,cycle_count,auto_brightness,true_tone,signal_strength_dbm,background_refresh_per_app\n"];
     [m appendString:@"---\n"];
     [self append:m toFile:[[self documents] stringByAppendingPathComponent:@"context_meta.txt"]];
+}
+
+- (NSString *)tempText:(double)t {
+    return APPIsNaN(t) ? @"" : [NSString stringWithFormat:@"%.1f", t];
 }
 
 - (void)sample {
     UIDevice *dev = [UIDevice currentDevice];
     NSProcessInfo *pi = [NSProcessInfo processInfo];
     float level = dev.batteryLevel;
-    NSString *line = [NSString stringWithFormat:@"%@,%.0f,%.0f,%@,%.3f,%d,%@,%@,%@,%d,%d,%@,%.0f\n",
+    double tBattery = NAN, tMax = NAN;
+    [self readTemperatures:&tBattery max:&tMax];
+    NSString *line = [NSString stringWithFormat:@"%@,%.0f,%.0f,%@,%.3f,%d,%@,%@,%d,%d,%@,%@,%d,%d,%@,%@,%@,%@,%.0f\n",
         [self.iso stringFromDate:[NSDate date]], [[NSDate date] timeIntervalSince1970],
         level < 0 ? -1.0 : level * 100.0, [self batteryState],
         [UIScreen mainScreen].brightness, pi.lowPowerModeEnabled, [self thermal],
-        self.netDescription ?: @"unknown", [self radio], self.netConstrained, self.netExpensive,
+        self.netInUse ?: @"unknown", self.netWifiAvailable, self.netCellularAvailable,
+        [self radio], self.cellularDataApp ?: @"unknown", self.netConstrained, self.netExpensive,
+        self.bluetoothState ?: @"unknown", [self tempText:tBattery], [self tempText:tMax],
         [self appState], pi.systemUptime];
     [self append:line toFile:self.csvPath];
 }
@@ -726,10 +844,14 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
     self.iso.dateFormat = @"yyyy-MM-dd'T'HH:mm:ssZZZZZ";
     self.telephony = [[CTTelephonyNetworkInfo alloc] init];
     [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+    [self startCellularData];
+    [self startTemperatureSensors];
+    self.bluetoothState = @"unknown";
+    self.bluetooth = [[CBCentralManager alloc] initWithDelegate:self queue:dispatch_get_main_queue() options:@{ CBCentralManagerOptionShowPowerAlertKey: @NO }];
 
     self.csvPath = [[self documents] stringByAppendingPathComponent:@"context_log.csv"];
     if (![[NSFileManager defaultManager] fileExistsAtPath:self.csvPath]) {
-        [self append:@"time,epoch_s,battery_pct,battery_state,brightness,low_power_mode,thermal_state,network,cellular_radio,low_data_mode,expensive_network,app_state,uptime_s\n" toFile:self.csvPath];
+        [self append:@"time,epoch_s,battery_pct,battery_state,brightness,low_power_mode,thermal_state,net_in_use,net_wifi_available,net_cellular_available,cellular_radio,cellular_data_app,low_data_mode,expensive_network,bluetooth,temp_battery_c,temp_max_c,app_state,uptime_s\n" toFile:self.csvPath];
     }
 
     self.monitor = nw_path_monitor_create();
@@ -740,9 +862,19 @@ CONTEXT_MM = r"""#import "Utils/APPContextLogger.h"
         if (nw_path_uses_interface_type(path, nw_interface_type_wifi)) [types addObject:@"wifi"];
         if (nw_path_uses_interface_type(path, nw_interface_type_cellular)) [types addObject:@"cellular"];
         if (nw_path_uses_interface_type(path, nw_interface_type_wired)) [types addObject:@"wired"];
+        __block BOOL wifi = NO;
+        __block BOOL cellular = NO;
+        nw_path_enumerate_interfaces(path, ^bool(nw_interface_t iface) {
+            nw_interface_type_t type = nw_interface_get_type(iface);
+            if (type == nw_interface_type_wifi) wifi = YES;
+            if (type == nw_interface_type_cellular) cellular = YES;
+            return true;
+        });
         APPContextLogger *s = weakSelf;
-        s.netDescription = nw_path_get_status(path) == nw_path_status_satisfied
+        s.netInUse = nw_path_get_status(path) == nw_path_status_satisfied
             ? (types.count ? [types componentsJoinedByString:@"+"] : @"other") : @"offline";
+        s.netWifiAvailable = wifi;
+        s.netCellularAvailable = cellular;
         s.netConstrained = nw_path_is_constrained(path);
         s.netExpensive = nw_path_is_expensive(path);
     });
@@ -769,7 +901,10 @@ def context_log():
     first = s.index("#import")
     write(p, s[:first] + '#import "Utils/APPContextLogger.h"\n' + s[first:])
     sub_once(f"{APP}/CMakeLists.txt", "-framework SystemConfiguration\"",
-             "-framework SystemConfiguration -framework Network -framework CoreTelephony\"")
+             "-framework SystemConfiguration -framework Network -framework CoreTelephony -framework CoreBluetooth\"")
+    # CoreBluetooth aborts the app without a usage description
+    sub_once(f"{APP}/iOS-Info.plist.in", "\t<key>UIRequiredDeviceCapabilities</key>",
+             "\t<key>NSBluetoothAlwaysUsageDescription</key>\n\t<string>Logs whether Bluetooth is on, because it affects battery life during a test.</string>\n\t<key>UIRequiredDeviceCapabilities</key>")
 
 
 if __name__ == "__main__":

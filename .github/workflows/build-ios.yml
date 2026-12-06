@@ -4,7 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/build-ios.yml"]
+    paths:
+      - ".github/workflows/build-ios.yml"
+      - "patches/**"
+      - ".gitattributes"
 
 env:
   PRODUCT_ID: gfxbench_metal

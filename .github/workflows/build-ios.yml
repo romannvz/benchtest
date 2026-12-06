@@ -40,6 +40,12 @@ jobs:
           old = "define fdopen(fd,mode) NULL /* No fdopen() */"
           assert old in s
           open(p, "w", encoding="utf-8").write(s.replace(old, "define ZUTIL_FDOPEN_PATCHED 1"))
+          # libpng 1.6.7: <fp.h> is a classic-Mac header that does not exist in the iOS SDK
+          p = "3rdparty/libpng/pngpriv.h"
+          s = open(p, encoding="utf-8").read()
+          old = "#      include <fp.h>"
+          assert old in s
+          open(p, "w", encoding="utf-8").write(s.replace(old, "#      include <math.h>"))
           PY
           grep -n "execute_process(COMMAND uname" frameworks/cmake-utils/cmake/toolchain/ios.cmake
 
@@ -100,6 +106,14 @@ jobs:
           name: GFXBenchMetal-unsigned-ipa
           path: GFXBenchMetal-unsigned.ipa
           compression-level: 0
+
+      - name: Show compiler errors
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/*.log; do
+            echo "=== $f ==="
+            grep -n -B2 -A6 -E "error:|fatal error:|CMake Error|ld: " "$f" | head -150 || true
+          done
 
       - name: Upload logs
         if: always()

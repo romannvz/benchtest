@@ -95,7 +95,7 @@ jobs:
       - name: Generate Xcode project (corporate build, data bundled, no server)
         run: |
           set -o pipefail
-          PRODUCT_VERSION=5.0 BUNDLE_DATA=true COMMUNITY_BUILD=false \
+          PRODUCT_VERSION=5.1.5 BUNDLE_DATA=true COMMUNITY_BUILD=false \
           PLATFORM=ios APPLICATION_TYPE=gui \
           ./scripts/build.sh 2>&1 | tee "$RUNNER_TEMP/generate.log"
           find out/build/ios -maxdepth 3 -name "*.xcodeproj"

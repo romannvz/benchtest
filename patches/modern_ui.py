@@ -425,6 +425,37 @@ def launch_images():
     print("patched", p, "(UILaunchImages removed)")
 
 
+# ---------------------------------------------------------------- 4e. test run: hide status bar, keep loading strip clear of the notch, re-apply forced brightness
+def test_screen():
+    p = f"{APP}/src/Common/NUIMainViewController.mm"
+    sub_once(p, "- (BOOL)prefersStatusBarHidden\n{\n    return NO;\n}",
+             "- (BOOL)prefersStatusBarHidden\n{\n    return gAPPInTest;\n}")
+    sub_once(p, "@implementation NUIMainViewController", "static BOOL gAPPInTest = NO;\n\n@implementation NUIMainViewController")
+    sub_once(p, "    if(_testController == nil) {\n        _testController = [self.storyboard",
+        """    gAPPInTest = YES;
+    [self setNeedsStatusBarAppearanceUpdate];
+    {
+        // forced brightness applies to every test, not only to the one that was open in Settings
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        if ([ud boolForKey:@"CBright"]) {
+            NSNumber *seg = [ud objectForKey:@"CBrightVal"];
+            [UIScreen mainScreen].brightness = MAX(0.05, (seg ? [seg integerValue] : 2) / 4.0);
+        }
+    }
+    if(_testController == nil) {
+        _testController = [self.storyboard""")
+    sub_once(p, "- (void)ToUIPage:(NSNotification *)notification\n{\n",
+             "- (void)ToUIPage:(NSNotification *)notification\n{\n    gAPPInTest = NO;\n    [self setNeedsStatusBarAppearanceUpdate];\n")
+    p = f"{APP}/src/Controls/NUILoadingBar.mm"
+    sub_once(p, "    int strip_height = 120;",
+             "    // keep the strip out from under the notch / Dynamic Island (the view is laid out rotated)\n"
+             "    CGFloat longSide = MAX([UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height);\n"
+             "    CGFloat shortSide = MIN([UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height);\n"
+             "    int notch = (longSide / shortSide > 2.0f) ? 56 : 0;\n"
+             "    x -= 2 * notch;\n\n    int strip_height = 120;")
+    sub_once(p, "self.LoadingStrip.frame = CGRectMake(0, (int)", "self.LoadingStrip.frame = CGRectMake(notch, (int)")
+
+
 if __name__ == "__main__":
     assert os.path.isdir(f"{ROOT}/{APP}"), "run from the upstream checkout root"
     theme_xml()
@@ -434,6 +465,7 @@ if __name__ == "__main__":
     tabbar()
     start_control()
     settings()
+    test_screen()
     headers()
     buttons()
     assets()

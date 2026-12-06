@@ -46,6 +46,12 @@ jobs:
           old = "#      include <fp.h>"
           assert old in s
           open(p, "w", encoding="utf-8").write(s.replace(old, "#      include <math.h>"))
+          # Poco Delegate.h: assigns a member (_pTarget) that no base class declares; modern clang rejects it
+          p = "3rdparty/poco/Foundation/include/Poco/Delegate.h"
+          s = open(p, encoding="utf-8").read()
+          old = "this->_pTarget        = delegate._pTarget;"
+          assert old in s
+          open(p, "w", encoding="utf-8").write(s.replace(old, "// removed: _pTarget does not exist"))
           PY
           grep -n "execute_process(COMMAND uname" frameworks/cmake-utils/cmake/toolchain/ios.cmake
 

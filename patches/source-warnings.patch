@@ -1,0 +1,1221 @@
+diff --git a/3rdparty/libepoxy/src/dispatch_egl.c b/3rdparty/libepoxy/src/dispatch_egl.c
+index d701c451..4bc9f04a 100644
+--- a/3rdparty/libepoxy/src/dispatch_egl.c
++++ b/3rdparty/libepoxy/src/dispatch_egl.c
+@@ -48,6 +48,7 @@ epoxy_egl_version(EGLDisplay dpy)
+     version_string = eglQueryString(dpy, EGL_VERSION);
+     ret = sscanf(version_string, "%d.%d", &major, &minor);
+     assert(ret == 2);
++    (void)ret; /* only read by assert(), which is compiled out with NDEBUG */
+     return major * 10 + minor;
+ }
+ 
+diff --git a/3rdparty/poco/Foundation/include/Poco/AtomicCounter.h b/3rdparty/poco/Foundation/include/Poco/AtomicCounter.h
+index 38856c76..fbf046fd 100644
+--- a/3rdparty/poco/Foundation/include/Poco/AtomicCounter.h
++++ b/3rdparty/poco/Foundation/include/Poco/AtomicCounter.h
+@@ -44,7 +44,6 @@
+ #if POCO_OS == POCO_OS_WINDOWS_NT
+ 	#include "Poco/UnWindows.h"
+ #elif POCO_OS == POCO_OS_MAC_OS_X
+-	#include <libkern/OSAtomic.h>
+ #elif ((__GNUC__ == 4) && (__GNUC_MINOR__ >= 2) || __GNUC__ > 4) && (defined(__x86_64__) || defined(__i386__))
+ 	#if !defined(POCO_HAVE_GCC_ATOMICS) && !defined(POCO_NO_GCC_ATOMICS)
+ 		#define POCO_HAVE_GCC_ATOMICS
+@@ -213,26 +212,26 @@ inline AtomicCounter::ValueType AtomicCounter::value() const
+ 
+ inline AtomicCounter::ValueType AtomicCounter::operator ++ () // prefix
+ {
+-	return OSAtomicIncrement32(&_counter);
++	return __sync_add_and_fetch(&_counter, 1);
+ }
+ 
+ 	
+ inline AtomicCounter::ValueType AtomicCounter::operator ++ (int) // postfix
+ {
+-	ValueType result = OSAtomicIncrement32(&_counter);
++	ValueType result = __sync_add_and_fetch(&_counter, 1);
+ 	return --result;
+ }
+ 
+ 
+ inline AtomicCounter::ValueType AtomicCounter::operator -- () // prefix
+ {
+-	return OSAtomicDecrement32(&_counter);
++	return __sync_sub_and_fetch(&_counter, 1);
+ }
+ 
+ 	
+ inline AtomicCounter::ValueType AtomicCounter::operator -- (int) // postfix
+ {
+-	ValueType result = OSAtomicDecrement32(&_counter);
++	ValueType result = __sync_sub_and_fetch(&_counter, 1);
+ 	return ++result;
+ }
+ 
+diff --git a/3rdparty/poco/Foundation/include/Poco/DirectoryIteratorStrategy.h b/3rdparty/poco/Foundation/include/Poco/DirectoryIteratorStrategy.h
+index f310a553..5347820d 100644
+--- a/3rdparty/poco/Foundation/include/Poco/DirectoryIteratorStrategy.h
++++ b/3rdparty/poco/Foundation/include/Poco/DirectoryIteratorStrategy.h
+@@ -54,7 +54,7 @@ class Foundation_API TraverseBase
+ {
+ public:
+ 	typedef std::stack<DirectoryIterator> Stack;
+-	typedef std::pointer_to_unary_function<const Stack&, UInt16> DepthFunPtr;
++	typedef UInt16 (*DepthFunPtr)(const Stack&);
+ 
+ 	enum
+ 	{
+diff --git a/3rdparty/poco/Foundation/include/Poco/DynamicFactory.h b/3rdparty/poco/Foundation/include/Poco/DynamicFactory.h
+index 260d33f4..57ecdd44 100644
+--- a/3rdparty/poco/Foundation/include/Poco/DynamicFactory.h
++++ b/3rdparty/poco/Foundation/include/Poco/DynamicFactory.h
+@@ -109,7 +109,7 @@ public:
+ 
+ 		FastMutex::ScopedLock lock(_mutex);
+ 
+-		std::auto_ptr<AbstractFactory> ptr(pAbstractFactory);
++		std::unique_ptr<AbstractFactory> ptr(pAbstractFactory);
+ 		typename FactoryMap::iterator it = _map.find(className);
+ 		if (it == _map.end())
+ 			_map[className] = ptr.release();
+diff --git a/3rdparty/poco/Foundation/include/Poco/RecursiveDirectoryIteratorImpl.h b/3rdparty/poco/Foundation/include/Poco/RecursiveDirectoryIteratorImpl.h
+index 1a089ae6..7e86481c 100644
+--- a/3rdparty/poco/Foundation/include/Poco/RecursiveDirectoryIteratorImpl.h
++++ b/3rdparty/poco/Foundation/include/Poco/RecursiveDirectoryIteratorImpl.h
+@@ -63,7 +63,7 @@ public:
+ 	};
+ 
+ 	RecursiveDirectoryIteratorImpl(const std::string& path, UInt16 maxDepth = D_INFINITE)
+-		: _maxDepth(maxDepth), _traverseStrategy(std::ptr_fun(depthFun), _maxDepth), _isFinished(false), _rc(1)
++		: _maxDepth(maxDepth), _traverseStrategy(depthFun, _maxDepth), _isFinished(false), _rc(1)
+ 	{
+ 		_itStack.push(DirectoryIterator(path));
+ 		_current = _itStack.top()->path();
+diff --git a/3rdparty/poco/Foundation/src/Checksum.cpp b/3rdparty/poco/Foundation/src/Checksum.cpp
+index 2065eeab..8f7ca68b 100644
+--- a/3rdparty/poco/Foundation/src/Checksum.cpp
++++ b/3rdparty/poco/Foundation/src/Checksum.cpp
+@@ -47,7 +47,7 @@ namespace Poco {
+ 
+ Checksum::Checksum():
+ 	_type(TYPE_CRC32),
+-	_value(crc32(0L, Z_NULL, 0))
++	_value((Poco::UInt32)crc32(0L, Z_NULL, 0))
+ {
+ }
+ 
+@@ -57,9 +57,9 @@ Checksum::Checksum(Type t):
+ 	_value(0)
+ {
+ 	if (t == TYPE_CRC32)
+-		_value = crc32(0L, Z_NULL, 0);
++		_value = (Poco::UInt32)(crc32(0L, Z_NULL, 0));
+ 	else
+-		_value = adler32(0L, Z_NULL, 0);
++		_value = (Poco::UInt32)(adler32(0L, Z_NULL, 0));
+ }
+ 
+ 
+@@ -71,9 +71,9 @@ Checksum::~Checksum()
+ void Checksum::update(const char* data, unsigned length)
+ {
+ 	if (_type == TYPE_ADLER32)
+-		_value = adler32(_value, reinterpret_cast<const Bytef*>(data), length);
++		_value = (Poco::UInt32)(adler32(_value, reinterpret_cast<const Bytef*>(data), length));
+ 	else
+-		_value = crc32(_value, reinterpret_cast<const Bytef*>(data), length);
++		_value = (Poco::UInt32)(crc32(_value, reinterpret_cast<const Bytef*>(data), length));
+ }
+ 
+ 
+diff --git a/3rdparty/poco/Foundation/src/Environment.cpp b/3rdparty/poco/Foundation/src/Environment.cpp
+index b9119c94..2864568a 100644
+--- a/3rdparty/poco/Foundation/src/Environment.cpp
++++ b/3rdparty/poco/Foundation/src/Environment.cpp
+@@ -122,7 +122,7 @@ std::string Environment::nodeId()
+ 	NodeId id;
+ 	nodeId(id);
+ 	char result[18];
+-	std::sprintf(result, "%02x:%02x:%02x:%02x:%02x:%02x",
++	std::snprintf(result, sizeof(result), "%02x:%02x:%02x:%02x:%02x:%02x",
+ 		id[0],
+ 		id[1],
+ 		id[2],
+diff --git a/3rdparty/poco/Foundation/src/Environment_UNIX.cpp b/3rdparty/poco/Foundation/src/Environment_UNIX.cpp
+index 35f18174..2066564f 100644
+--- a/3rdparty/poco/Foundation/src/Environment_UNIX.cpp
++++ b/3rdparty/poco/Foundation/src/Environment_UNIX.cpp
+@@ -134,7 +134,7 @@ std::string EnvironmentImpl::nodeNameImpl()
+ unsigned EnvironmentImpl::processorCountImpl()
+ {
+ #if defined(_SC_NPROCESSORS_ONLN)
+-	int count = sysconf(_SC_NPROCESSORS_ONLN);
++	int count = (int)(sysconf(_SC_NPROCESSORS_ONLN));
+ 	if (count <= 0) count = 1;
+ 	return static_cast<int>(count);
+ #elif defined(POCO_OS_FAMILY_BSD)
+@@ -235,7 +235,7 @@ void EnvironmentImpl::nodeIdImpl(NodeId& id)
+ 	if (fd >= 0)
+ 	{
+ 		char buffer[18];
+-		int n = read(fd, buffer, 17);
++		int n = (int)(read(fd, buffer, 17));
+ 		close(fd);
+ 		if (n == 17)
+ 		{
+diff --git a/3rdparty/poco/Foundation/src/FileStream_POSIX.cpp b/3rdparty/poco/Foundation/src/FileStream_POSIX.cpp
+index 8654c8ed..ef6d03cf 100644
+--- a/3rdparty/poco/Foundation/src/FileStream_POSIX.cpp
++++ b/3rdparty/poco/Foundation/src/FileStream_POSIX.cpp
+@@ -99,7 +99,7 @@ int FileStreamBuf::readFromDevice(char* buffer, std::streamsize length)
+ 	if (getMode() & std::ios::out)
+ 		sync();
+ 	
+-	int n = read(_fd, buffer, length);
++	int n = (int)(read(_fd, buffer, length));
+ 	if (n == -1)
+ 		File::handleLastError(_path);
+ 	_pos += n;
+@@ -114,7 +114,7 @@ int FileStreamBuf::writeToDevice(const char* buffer, std::streamsize length)
+ #if defined(POCO_VXWORKS)
+ 	int n = write(_fd, const_cast<char*>(buffer), length);
+ #else
+-	int n = write(_fd, buffer, length);
++	int n = (int)(write(_fd, buffer, length));
+ #endif
+ 	if (n == -1)
+ 		File::handleLastError(_path);
+diff --git a/3rdparty/poco/Foundation/src/File_UNIX.cpp b/3rdparty/poco/Foundation/src/File_UNIX.cpp
+index 206009b0..de44f51c 100644
+--- a/3rdparty/poco/Foundation/src/File_UNIX.cpp
++++ b/3rdparty/poco/Foundation/src/File_UNIX.cpp
+@@ -351,7 +351,7 @@ void FileImpl::copyToImpl(const std::string& path) const
+ 	try
+ 	{
+ 		int n;
+-		while ((n = read(sd, buffer.begin(), blockSize)) > 0)
++		while ((n = (int)read(sd, buffer.begin(), blockSize)) > 0)
+ 		{
+ 			if (write(dd, buffer.begin(), n) != n) 
+ 				handleLastErrorImpl(path);
+diff --git a/3rdparty/poco/Foundation/src/Message.cpp b/3rdparty/poco/Foundation/src/Message.cpp
+index 0ef4b9b7..b7d0a62b 100644
+--- a/3rdparty/poco/Foundation/src/Message.cpp
++++ b/3rdparty/poco/Foundation/src/Message.cpp
+@@ -201,7 +201,7 @@ void Message::setThread(const std::string& thread)
+ 
+ void Message::setTid(long tid)
+ {
+-	_tid = tid;
++	_tid = (int)(tid);
+ }
+ 
+ 
+diff --git a/3rdparty/poco/Foundation/src/NumberFormatter.cpp b/3rdparty/poco/Foundation/src/NumberFormatter.cpp
+index b7b27e79..b23c861d 100644
+--- a/3rdparty/poco/Foundation/src/NumberFormatter.cpp
++++ b/3rdparty/poco/Foundation/src/NumberFormatter.cpp
+@@ -387,12 +387,12 @@ void NumberFormatter::append(std::string& str, const void* ptr)
+ 	char buffer[24];
+ #if defined(POCO_PTR_IS_64_BIT)
+ 	#if defined(POCO_LONG_IS_64_BIT)
+-		std::sprintf(buffer, "%016lX", (UIntPtr) ptr);
++		std::snprintf(buffer, sizeof(buffer), "%016lX", (UIntPtr) ptr);
+ 	#else
+-		std::sprintf(buffer, "%016" I64_FMT "X", (UIntPtr) ptr);
++		std::snprintf(buffer, sizeof(buffer), "%016" I64_FMT "X", (UIntPtr) ptr);
+ 	#endif
+ #else
+-	std::sprintf(buffer, "%08lX", (UIntPtr) ptr);
++	std::snprintf(buffer, sizeof(buffer), "%08lX", (UIntPtr) ptr);
+ #endif
+ 	str.append(buffer);
+ }
+diff --git a/3rdparty/poco/Foundation/src/NumericString.cpp b/3rdparty/poco/Foundation/src/NumericString.cpp
+index 37ecf7f1..0f338623 100644
+--- a/3rdparty/poco/Foundation/src/NumericString.cpp
++++ b/3rdparty/poco/Foundation/src/NumericString.cpp
+@@ -73,7 +73,7 @@ void pad(std::string& str, int precision, int width, char prefix = ' ', char dec
+ 	std::string::size_type frac = str.length() - decSepPos - 1;
+ 
+ 	std::string::size_type ePos = str.find_first_of("eE");
+-	std::auto_ptr<std::string> eStr;
++	std::unique_ptr<std::string> eStr;
+ 	if (ePos != std::string::npos)
+ 	{
+ 		eStr.reset(new std::string(str.substr(ePos, std::string::npos)));
+diff --git a/3rdparty/poco/Foundation/src/PipeImpl_POSIX.cpp b/3rdparty/poco/Foundation/src/PipeImpl_POSIX.cpp
+index e602a4af..687cec15 100644
+--- a/3rdparty/poco/Foundation/src/PipeImpl_POSIX.cpp
++++ b/3rdparty/poco/Foundation/src/PipeImpl_POSIX.cpp
+@@ -71,7 +71,7 @@ int PipeImpl::writeBytes(const void* buffer, int length)
+ 	int n;
+ 	do
+ 	{
+-		n = write(_writefd, buffer, length);
++		n = (int)(write(_writefd, buffer, length));
+ 	}
+ 	while (n < 0 && errno == EINTR);
+ 	if (n >= 0)
+@@ -88,7 +88,7 @@ int PipeImpl::readBytes(void* buffer, int length)
+ 	int n;
+ 	do
+ 	{
+-		n = read(_readfd, buffer, length);
++		n = (int)(read(_readfd, buffer, length));
+ 	}
+ 	while (n < 0 && errno == EINTR);
+ 	if (n >= 0)
+diff --git a/3rdparty/poco/Foundation/src/Process_UNIX.cpp b/3rdparty/poco/Foundation/src/Process_UNIX.cpp
+index a89251ca..a5fa2ec5 100644
+--- a/3rdparty/poco/Foundation/src/Process_UNIX.cpp
++++ b/3rdparty/poco/Foundation/src/Process_UNIX.cpp
+@@ -233,7 +233,7 @@ ProcessHandleImpl* ProcessImpl::launchByForkExecImpl(const std::string& command,
+ 		if (fdMax > CLOSE_FD_MAX) fdMax = CLOSE_FD_MAX;
+ 		for (long i = 3; i < fdMax; ++i)
+ 		{
+-			close(i);
++			close((int)i);
+ 		}
+ 
+ 		execvp(argv[0], &argv[0]);
+diff --git a/3rdparty/poco/Foundation/src/RandomStream.cpp b/3rdparty/poco/Foundation/src/RandomStream.cpp
+index 1f60428f..34be6f05 100644
+--- a/3rdparty/poco/Foundation/src/RandomStream.cpp
++++ b/3rdparty/poco/Foundation/src/RandomStream.cpp
+@@ -75,7 +75,7 @@ int RandomBuf::readFromDevice(char* buffer, std::streamsize length)
+ 	int fd = open("/dev/urandom", O_RDONLY, 0);
+ 	if (fd >= 0) 
+ 	{
+-		n = read(fd, buffer, length);
++		n = (int)(read(fd, buffer, length));
+ 		close(fd);
+ 	}
+ 	#endif
+diff --git a/3rdparty/poco/Foundation/src/SHA1Engine.cpp b/3rdparty/poco/Foundation/src/SHA1Engine.cpp
+index c2a96e80..e13f4030 100644
+--- a/3rdparty/poco/Foundation/src/SHA1Engine.cpp
++++ b/3rdparty/poco/Foundation/src/SHA1Engine.cpp
+@@ -71,7 +71,7 @@ inline void SHA1Engine::byteReverse(UInt32* buffer, int byteCount)
+ 	for(int count = 0; count < byteCount; count++)
+ 	{
+ 		UInt32 value = (buffer[ count ] << 16) | (buffer[ count ] >> 16);
+-		buffer[count] = ((value & 0xFF00FF00L) >> 8) | ((value & 0x00FF00FFL) << 8);
++		buffer[count] = (UInt32)(((value & 0xFF00FF00L) >> 8) | ((value & 0x00FF00FFL) << 8));
+ 	}
+ #endif // POCO_ARCH_LITTLE_ENDIAN
+ }
+diff --git a/3rdparty/poco/Foundation/src/Timezone_UNIX.cpp b/3rdparty/poco/Foundation/src/Timezone_UNIX.cpp
+index 422ef4ee..fa2f3cce 100644
+--- a/3rdparty/poco/Foundation/src/Timezone_UNIX.cpp
++++ b/3rdparty/poco/Foundation/src/Timezone_UNIX.cpp
+@@ -57,7 +57,7 @@ public:
+ 		struct std::tm t;
+ 		gmtime_r(&now, &t);
+ 		std::time_t utc = std::mktime(&t);
+-		return now - utc;
++		return (int)(now - utc);
+ 	#elif defined(__CYGWIN__)
+ 		return -_timezone;
+ 	#else
+diff --git a/3rdparty/poco/Foundation/src/double-conversion.cc b/3rdparty/poco/Foundation/src/double-conversion.cc
+index a79fe92d..9509af26 100644
+--- a/3rdparty/poco/Foundation/src/double-conversion.cc
++++ b/3rdparty/poco/Foundation/src/double-conversion.cc
+@@ -600,7 +600,7 @@ double StringToDoubleConverter::StringToIeee(
+ 
+   if (allow_leading_spaces || allow_trailing_spaces) {
+     if (!AdvanceToNonspace(&current, end)) {
+-      *processed_characters_count = current - input;
++      *processed_characters_count = (int)(current - input);
+       return empty_string_value_;
+     }
+     if (!allow_leading_spaces && (input != current)) {
+@@ -649,7 +649,7 @@ double StringToDoubleConverter::StringToIeee(
+       }
+ 
+       ASSERT(buffer_pos == 0);
+-      *processed_characters_count = current - input;
++      *processed_characters_count = (int)(current - input);
+       return sign ? -Double::Infinity() : Double::Infinity();
+     }
+   }
+@@ -668,7 +668,7 @@ double StringToDoubleConverter::StringToIeee(
+       }
+ 
+       ASSERT(buffer_pos == 0);
+-      *processed_characters_count = current - input;
++      *processed_characters_count = (int)(current - input);
+       return sign ? -Double::NaN() : Double::NaN();
+     }
+   }
+@@ -677,7 +677,7 @@ double StringToDoubleConverter::StringToIeee(
+   if (*current == '0') {
+     ++current;
+     if (current == end) {
+-      *processed_characters_count = current - input;
++      *processed_characters_count = (int)(current - input);
+       return SignedZero(sign);
+     }
+ 
+@@ -700,7 +700,7 @@ double StringToDoubleConverter::StringToIeee(
+                                            &tail_pointer);
+       if (tail_pointer != NULL) {
+         if (allow_trailing_spaces) AdvanceToNonspace(&tail_pointer, end);
+-        *processed_characters_count = tail_pointer - input;
++        *processed_characters_count = (int)(tail_pointer - input);
+       }
+       return result;
+     }
+@@ -709,7 +709,7 @@ double StringToDoubleConverter::StringToIeee(
+     while (*current == '0') {
+       ++current;
+       if (current == end) {
+-        *processed_characters_count = current - input;
++        *processed_characters_count = (int)(current - input);
+         return SignedZero(sign);
+       }
+     }
+@@ -757,7 +757,7 @@ double StringToDoubleConverter::StringToIeee(
+       while (*current == '0') {
+         ++current;
+         if (current == end) {
+-          *processed_characters_count = current - input;
++          *processed_characters_count = (int)(current - input);
+           return SignedZero(sign);
+         }
+         exponent--;  // Move this 0 into the exponent.
+@@ -864,7 +864,7 @@ double StringToDoubleConverter::StringToIeee(
+                                   read_as_double,
+                                   &tail_pointer);
+     ASSERT(tail_pointer != NULL);
+-    *processed_characters_count = current - input;
++    *processed_characters_count = (int)(current - input);
+     return result;
+   }
+ 
+@@ -882,7 +882,7 @@ double StringToDoubleConverter::StringToIeee(
+   } else {
+     converted = Strtof(Vector<const char>(buffer, buffer_pos), exponent);
+   }
+-  *processed_characters_count = current - input;
++  *processed_characters_count = (int)(current - input);
+   return sign? -converted: converted;
+ }
+ 
+diff --git a/3rdparty/poco/Foundation/src/inflate.c b/3rdparty/poco/Foundation/src/inflate.c
+index 870f89bb..b51a8a50 100644
+--- a/3rdparty/poco/Foundation/src/inflate.c
++++ b/3rdparty/poco/Foundation/src/inflate.c
+@@ -1504,7 +1504,7 @@ z_streamp strm;
+ {
+     struct inflate_state FAR *state;
+ 
+-    if (strm == Z_NULL || strm->state == Z_NULL) return -1L << 16;
++    if (strm == Z_NULL || strm->state == Z_NULL) return -(1L << 16);
+     state = (struct inflate_state FAR *)strm->state;
+     return ((long)(state->back) << 16) +
+         (state->mode == COPY ? state->length :
+diff --git a/3rdparty/poco/Foundation/src/pcre_compile.c b/3rdparty/poco/Foundation/src/pcre_compile.c
+index f191dd24..cd5ba46f 100644
+--- a/3rdparty/poco/Foundation/src/pcre_compile.c
++++ b/3rdparty/poco/Foundation/src/pcre_compile.c
+@@ -1985,7 +1985,7 @@ Returns:             nothing
+ static void
+ complete_callout(uschar *previous_callout, const uschar *ptr, compile_data *cd)
+ {
+-int length = ptr - cd->start_pattern - GET(previous_callout, 2);
++int length = (int)(ptr - cd->start_pattern - GET(previous_callout, 2));
+ PUT(previous_callout, 2 + LINK_SIZE, length);
+ }
+ 
+@@ -2838,7 +2838,7 @@ for (;; ptr++)
+           ptr++;
+           }
+ 
+-        posix_class = check_posix_name(ptr, tempptr - ptr);
++        posix_class = check_posix_name(ptr, (int)(tempptr - ptr));
+         if (posix_class < 0)
+           {
+           *errorcodeptr = ERR30;
+@@ -3597,7 +3597,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         {
+         uschar *lastchar = code - 1;
+         while((*lastchar & 0xc0) == 0x80) lastchar--;
+-        c = code - lastchar;            /* Length of UTF-8 character */
++        c = (int)(code - lastchar);            /* Length of UTF-8 character */
+         memcpy(utf8_char, lastchar, c); /* Save the char */
+         c |= 0x80;                      /* Flag c as a length */
+         }
+@@ -3865,7 +3865,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+       {
+       register int i;
+       int ketoffset = 0;
+-      int len = code - previous;
++      int len = (int)(code - previous);
+       uschar *bralink = NULL;
+ 
+       /* Repeating a DEFINE group is pointless */
+@@ -3886,7 +3886,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         {
+         register uschar *ket = previous;
+         do ket += GET(ket, 1); while (*ket != OP_KET);
+-        ketoffset = code - ket;
++        ketoffset = (int)(code - ket);
+         }
+ 
+       /* The case of a zero minimum is special because of the need to stick
+@@ -3954,7 +3954,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+           /* We chain together the bracket offset fields that have to be
+           filled in later when the ends of the brackets are reached. */
+ 
+-          offset = (bralink == NULL)? 0 : previous - bralink;
++          offset = (int)((bralink == NULL)? 0 : previous - bralink);
+           bralink = previous;
+           PUTINC(previous, 0, offset);
+           }
+@@ -4060,7 +4060,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+             {
+             int offset;
+             *code++ = OP_BRA;
+-            offset = (bralink == NULL)? 0 : code - bralink;
++            offset = (int)((bralink == NULL)? 0 : code - bralink);
+             bralink = code;
+             PUTINC(code, 0, offset);
+             }
+@@ -4081,7 +4081,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         while (bralink != NULL)
+           {
+           int oldlinkoffset;
+-          int offset = code - bralink + 1;
++          int offset = (int)(code - bralink + 1);
+           uschar *bra = code - offset;
+           oldlinkoffset = GET(bra, 1);
+           bralink = (oldlinkoffset == 0)? NULL : bralink - oldlinkoffset;
+@@ -4160,7 +4160,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         tempcode += _pcre_OP_lengths[*tempcode] +
+           ((*tempcode == OP_TYPEEXACT &&
+              (tempcode[3] == OP_PROP || tempcode[3] == OP_NOTPROP))? 2:0);
+-      len = code - tempcode;
++      len = (int)(code - tempcode);
+       if (len > 0) switch (*tempcode)
+         {
+         case OP_STAR:  *tempcode = OP_POSSTAR; break;
+@@ -4231,7 +4231,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         *errorcodeptr = ERR60;
+         goto FAILED;
+         }
+-      namelen = ptr - name;
++      namelen = (int)(ptr - name);
+       for (i = 0; i < verbcount; i++)
+         {
+         if (namelen == verbs[i].len &&
+@@ -4362,7 +4362,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+               recno * 10 + *ptr - '0' : -1;
+           ptr++;
+           }
+-        namelen = ptr - name;
++        namelen = (int)(ptr - name);
+ 
+         if ((terminator > 0 && *ptr++ != terminator) || *ptr++ != ')')
+           {
+@@ -4584,7 +4584,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+           name = ++ptr;
+ 
+           while ((cd->ctypes[*ptr] & ctype_word) != 0) ptr++;
+-          namelen = ptr - name;
++          namelen = (int)(ptr - name);
+ 
+           /* In the pre-compile phase, just do a syntax check. */
+ 
+@@ -4668,7 +4668,7 @@ we set the flag only if there is a literal "\r" or "\n" in the class. */
+         NAMED_REF_OR_RECURSE:
+         name = ++ptr;
+         while ((cd->ctypes[*ptr] & ctype_word) != 0) ptr++;
+-        namelen = ptr - name;
++        namelen = (int)(ptr - name);
+ 
+         /* In the pre-compile phase, do a syntax check and set a dummy
+         reference number. */
+@@ -5608,7 +5608,7 @@ for (;;)
+     {
+     if (lengthptr == NULL)
+       {
+-      int branch_length = code - last_branch;
++      int branch_length = (int)(code - last_branch);
+       do
+         {
+         int prev_length = GET(last_branch, 1);
+@@ -6197,7 +6197,7 @@ regex compiled on a system with 4-byte pointers is run on another with 8-byte
+ pointers. */
+ 
+ re->magic_number = MAGIC_NUMBER;
+-re->size = size;
++re->size = (pcre_uint32)(size);
+ re->options = cd->external_options;
+ re->flags = cd->external_flags;
+ re->dummy1 = 0;
+@@ -6280,7 +6280,7 @@ if (errorcode != 0)
+   {
+   (pcre_free)(re);
+   PCRE_EARLY_ERROR_RETURN:
+-  *erroroffset = ptr - (const uschar *)pattern;
++  *erroroffset = (int)(ptr - (const uschar *)pattern);
+   PCRE_EARLY_ERROR_RETURN2:
+   *errorptr = find_error_text(errorcode);
+   if (errorcodeptr != NULL) *errorcodeptr = errorcode;
+diff --git a/3rdparty/poco/Foundation/src/pcre_exec.c b/3rdparty/poco/Foundation/src/pcre_exec.c
+index 3838ed68..75dde4b8 100644
+--- a/3rdparty/poco/Foundation/src/pcre_exec.c
++++ b/3rdparty/poco/Foundation/src/pcre_exec.c
+@@ -706,7 +706,7 @@ for (;;)
+       save_capture_last = md->capture_last;
+ 
+       DPRINTF(("saving %d %d %d\n", save_offset1, save_offset2, save_offset3));
+-      md->offset_vector[md->offset_end - number] = eptr - md->start_subject;
++      md->offset_vector[md->offset_end - number] = (int)(eptr - md->start_subject);
+ 
+       flags = (op == OP_SCBRA)? match_cbegroup : 0;
+       do
+@@ -987,9 +987,9 @@ for (;;)
+       cb.callout_number   = ecode[1];
+       cb.offset_vector    = md->offset_vector;
+       cb.subject          = (PCRE_SPTR)md->start_subject;
+-      cb.subject_length   = md->end_subject - md->start_subject;
+-      cb.start_match      = mstart - md->start_subject;
+-      cb.current_position = eptr - md->start_subject;
++      cb.subject_length   = (int)(md->end_subject - md->start_subject);
++      cb.start_match      = (int)(mstart - md->start_subject);
++      cb.current_position = (int)(eptr - md->start_subject);
+       cb.pattern_position = GET(ecode, 2);
+       cb.next_item_length = GET(ecode, 2 + LINK_SIZE);
+       cb.capture_top      = offset_top/2;
+@@ -1258,7 +1258,7 @@ for (;;)
+         {
+         md->offset_vector[offset] =
+           md->offset_vector[md->offset_end - number];
+-        md->offset_vector[offset+1] = eptr - md->start_subject;
++        md->offset_vector[offset+1] = (int)(eptr - md->start_subject);
+         if (offset_top <= offset) offset_top = offset + 2;
+         }
+ 
+@@ -1768,7 +1768,7 @@ for (;;)
+       referenced subpattern. */
+ 
+       if (offset >= offset_top || md->offset_vector[offset] < 0)
+-        length = (md->jscript_compat)? 0 : md->end_subject - eptr + 1;
++        length = (int)((md->jscript_compat)? 0 : md->end_subject - eptr + 1);
+       else
+         length = md->offset_vector[offset+1] - md->offset_vector[offset];
+ 
+@@ -3922,7 +3922,7 @@ for (;;)
+           case OP_ANYBYTE:
+           c = max - min;
+           if (c > (unsigned int)(md->end_subject - eptr))
+-            c = md->end_subject - eptr;
++            c = (unsigned int)(md->end_subject - eptr);
+           eptr += c;
+           break;
+ 
+@@ -4113,7 +4113,7 @@ for (;;)
+           case OP_ANYBYTE:
+           c = max - min;
+           if (c > (unsigned int)(md->end_subject - eptr))
+-            c = md->end_subject - eptr;
++            c = (unsigned int)(md->end_subject - eptr);
+           eptr += c;
+           break;
+ 
+@@ -4437,7 +4437,7 @@ tables = external_re->tables;
+ 
+ if (extra_data != NULL)
+   {
+-  register unsigned int flags = extra_data->flags;
++  register unsigned int flags = (unsigned int)(extra_data->flags);
+   if ((flags & PCRE_EXTRA_STUDY_DATA) != 0)
+     study = (const pcre_study_data *)extra_data->study_data;
+   if ((flags & PCRE_EXTRA_MATCH_LIMIT) != 0)
+@@ -4960,8 +4960,8 @@ if (rc == MATCH_MATCH)
+ 
+   if (offsetcount < 2) rc = 0; else
+     {
+-    offsets[0] = md->start_match_ptr - md->start_subject;
+-    offsets[1] = md->end_match_ptr - md->start_subject;
++    offsets[0] = (int)(md->start_match_ptr - md->start_subject);
++    offsets[1] = (int)(md->end_match_ptr - md->start_subject);
+     }
+ 
+   DPRINTF((">>>> returning %d\n", rc));
+diff --git a/3rdparty/poco/Foundation/src/pcre_try_flipped.c b/3rdparty/poco/Foundation/src/pcre_try_flipped.c
+index cb6e30ed..73dbf472 100644
+--- a/3rdparty/poco/Foundation/src/pcre_try_flipped.c
++++ b/3rdparty/poco/Foundation/src/pcre_try_flipped.c
+@@ -103,8 +103,8 @@ if (byteflip(re->magic_number, sizeof(re->magic_number)) != MAGIC_NUMBER)
+   return NULL;
+ 
+ *internal_re = *re;           /* To copy other fields */
+-internal_re->size = byteflip(re->size, sizeof(re->size));
+-internal_re->options = byteflip(re->options, sizeof(re->options));
++internal_re->size = (pcre_uint32)(byteflip(re->size, sizeof(re->size)));
++internal_re->options = (pcre_uint32)(byteflip(re->options, sizeof(re->options)));
+ internal_re->flags = (pcre_uint16)byteflip(re->flags, sizeof(re->flags));
+ internal_re->top_bracket =
+   (pcre_uint16)byteflip(re->top_bracket, sizeof(re->top_bracket));
+@@ -124,8 +124,8 @@ internal_re->name_count =
+ if (study != NULL)
+   {
+   *internal_study = *study;   /* To copy other fields */
+-  internal_study->size = byteflip(study->size, sizeof(study->size));
+-  internal_study->options = byteflip(study->options, sizeof(study->options));
++  internal_study->size = (pcre_uint32)(byteflip(study->size, sizeof(study->size)));
++  internal_study->options = (pcre_uint32)(byteflip(study->options, sizeof(study->options)));
+   }
+ 
+ return internal_re;
+diff --git a/3rdparty/poco/Foundation/src/pcre_valid_utf8.c b/3rdparty/poco/Foundation/src/pcre_valid_utf8.c
+index aab69bf9..35ce4f83 100644
+--- a/3rdparty/poco/Foundation/src/pcre_valid_utf8.c
++++ b/3rdparty/poco/Foundation/src/pcre_valid_utf8.c
+@@ -80,7 +80,7 @@ register const uschar *p;
+ if (length < 0)
+   {
+   for (p = string; *p != 0; p++);
+-  length = p - string;
++  length = (int)(p - string);
+   }
+ 
+ for (p = string; length-- > 0; p++)
+@@ -88,13 +88,13 @@ for (p = string; length-- > 0; p++)
+   register int ab;
+   register int c = *p;
+   if (c < 128) continue;
+-  if (c < 0xc0) return p - string;
++  if (c < 0xc0) return (int)(p - string);
+   ab = _pcre_utf8_table4[c & 0x3f];     /* Number of additional bytes */
+-  if (length < ab || ab > 3) return p - string;
++  if (length < ab || ab > 3) return (int)(p - string);
+   length -= ab;
+ 
+   /* Check top bits in the second byte */
+-  if ((*(++p) & 0xc0) != 0x80) return p - string;
++  if ((*(++p) & 0xc0) != 0x80) return (int)(p - string);
+ 
+   /* Check for overlong sequences for each different length, and for the
+   excluded range 0xd000 to 0xdfff.  */
+@@ -104,7 +104,7 @@ for (p = string; length-- > 0; p++)
+     /* Check for xx00 000x (overlong sequence) */
+ 
+     case 1:
+-    if ((c & 0x3e) == 0) return p - string;
++    if ((c & 0x3e) == 0) return (int)(p - string);
+     continue;   /* We know there aren't any more bytes to check */
+ 
+     /* Check for 1110 0000, xx0x xxxx (overlong sequence) or
+@@ -113,7 +113,7 @@ for (p = string; length-- > 0; p++)
+     case 2:
+     if ((c == 0xe0 && (*p & 0x20) == 0) ||
+         (c == 0xed && *p >= 0xa0))
+-      return p - string;
++      return (int)(p - string);
+     break;
+ 
+     /* Check for 1111 0000, xx00 xxxx (overlong sequence) or
+@@ -123,7 +123,7 @@ for (p = string; length-- > 0; p++)
+     if ((c == 0xf0 && (*p & 0x30) == 0) ||
+         (c > 0xf4 ) ||
+         (c == 0xf4 && *p > 0x8f))
+-      return p - string;
++      return (int)(p - string);
+     break;
+ 
+ #if 0
+@@ -148,7 +148,7 @@ for (p = string; length-- > 0; p++)
+   /* Check for valid bytes after the 2nd, if any; all must start 10 */
+   while (--ab > 0)
+     {
+-    if ((*(++p) & 0xc0) != 0x80) return p - string;
++    if ((*(++p) & 0xc0) != 0x80) return (int)(p - string);
+     }
+   }
+ #else
+diff --git a/3rdparty/poco/Net/src/HTTPServerConnection.cpp b/3rdparty/poco/Net/src/HTTPServerConnection.cpp
+index 3fd5392d..252042c8 100644
+--- a/3rdparty/poco/Net/src/HTTPServerConnection.cpp
++++ b/3rdparty/poco/Net/src/HTTPServerConnection.cpp
+@@ -91,7 +91,7 @@ void HTTPServerConnection::run()
+ 					response.set("Server", server);
+ 				try
+ 				{
+-					std::auto_ptr<HTTPRequestHandler> pHandler(_pFactory->createRequestHandler(request));
++					std::unique_ptr<HTTPRequestHandler> pHandler(_pFactory->createRequestHandler(request));
+ 					if (pHandler.get())
+ 					{
+ 						if (request.expectContinue())
+diff --git a/3rdparty/poco/Net/src/ICMPSocketImpl.cpp b/3rdparty/poco/Net/src/ICMPSocketImpl.cpp
+index 7e92ab86..dbd20099 100644
+--- a/3rdparty/poco/Net/src/ICMPSocketImpl.cpp
++++ b/3rdparty/poco/Net/src/ICMPSocketImpl.cpp
+@@ -110,7 +110,7 @@ int ICMPSocketImpl::receiveFrom(void*, int, SocketAddress& address, int flags)
+ 	struct timeval then = _icmpPacket.time(buffer, maxPacketSize);
+ 	struct timeval now  = _icmpPacket.time();
+ 
+-	int elapsed	= (((now.tv_sec * 1000000) + now.tv_usec) - ((then.tv_sec * 1000000) + then.tv_usec))/1000;
++	int elapsed	= (int)((((now.tv_sec * 1000000) + now.tv_usec) - ((then.tv_sec * 1000000) + then.tv_usec))/1000);
+ 
+ 	delete[] buffer;
+ 	return elapsed;
+diff --git a/3rdparty/poco/Net/src/SocketImpl.cpp b/3rdparty/poco/Net/src/SocketImpl.cpp
+index 69620a6c..03faab77 100644
+--- a/3rdparty/poco/Net/src/SocketImpl.cpp
++++ b/3rdparty/poco/Net/src/SocketImpl.cpp
+@@ -293,7 +293,7 @@ int SocketImpl::sendBytes(const void* buffer, int length, int flags)
+ 	do
+ 	{
+ 		if (_sockfd == POCO_INVALID_SOCKET) throw InvalidSocketException();
+-		rc = ::send(_sockfd, reinterpret_cast<const char*>(buffer), length, flags);
++		rc = (int)(::send(_sockfd, reinterpret_cast<const char*>(buffer), length, flags));
+ 	}
+ 	while (_blocking && rc < 0 && lastError() == POCO_EINTR);
+ 	if (rc < 0) error();
+@@ -315,7 +315,7 @@ int SocketImpl::receiveBytes(void* buffer, int length, int flags)
+ 	do
+ 	{
+ 		if (_sockfd == POCO_INVALID_SOCKET) throw InvalidSocketException();
+-		rc = ::recv(_sockfd, reinterpret_cast<char*>(buffer), length, flags);
++		rc = (int)(::recv(_sockfd, reinterpret_cast<char*>(buffer), length, flags));
+ 	}
+ 	while (_blocking && rc < 0 && lastError() == POCO_EINTR);
+ 	if (rc < 0) 
+@@ -341,7 +341,7 @@ int SocketImpl::sendTo(const void* buffer, int length, const SocketAddress& addr
+ #if defined(POCO_VXWORKS)
+ 		rc = ::sendto(_sockfd, (char*) buffer, length, flags, (sockaddr*) address.addr(), address.length());
+ #else
+-		rc = ::sendto(_sockfd, reinterpret_cast<const char*>(buffer), length, flags, address.addr(), address.length());
++		rc = (int)(::sendto(_sockfd, reinterpret_cast<const char*>(buffer), length, flags, address.addr(), address.length()));
+ #endif
+ 	}
+ 	while (_blocking && rc < 0 && lastError() == POCO_EINTR);
+@@ -367,7 +367,7 @@ int SocketImpl::receiveFrom(void* buffer, int length, SocketAddress& address, in
+ 	do
+ 	{
+ 		if (_sockfd == POCO_INVALID_SOCKET) throw InvalidSocketException();
+-		rc = ::recvfrom(_sockfd, reinterpret_cast<char*>(buffer), length, flags, pSA, &saLen);
++		rc = (int)(::recvfrom(_sockfd, reinterpret_cast<char*>(buffer), length, flags, pSA, &saLen));
+ 	}
+ 	while (_blocking && rc < 0 && lastError() == POCO_EINTR);
+ 	if (rc >= 0)
+@@ -392,7 +392,7 @@ void SocketImpl::sendUrgent(unsigned char data)
+ {
+ 	if (_sockfd == POCO_INVALID_SOCKET) throw InvalidSocketException();
+ 
+-	int rc = ::send(_sockfd, reinterpret_cast<const char*>(&data), sizeof(data), MSG_OOB);
++	int rc = (int)(::send(_sockfd, reinterpret_cast<const char*>(&data), sizeof(data), MSG_OOB));
+ 	if (rc < 0) error();
+ }
+ 
+diff --git a/3rdparty/poco/Net/src/TCPServerDispatcher.cpp b/3rdparty/poco/Net/src/TCPServerDispatcher.cpp
+index dddab3cd..bc9ba521 100644
+--- a/3rdparty/poco/Net/src/TCPServerDispatcher.cpp
++++ b/3rdparty/poco/Net/src/TCPServerDispatcher.cpp
+@@ -130,7 +130,7 @@ void TCPServerDispatcher::run()
+ 			TCPConnectionNotification* pCNf = dynamic_cast<TCPConnectionNotification*>(pNf.get());
+ 			if (pCNf)
+ 			{
+-				std::auto_ptr<TCPServerConnection> pConnection(_pConnectionFactory->createConnection(pCNf->socket()));
++				std::unique_ptr<TCPServerConnection> pConnection(_pConnectionFactory->createConnection(pCNf->socket()));
+ 				poco_check_ptr(pConnection.get());
+ 				beginConnection();
+ 				pConnection->start();
+diff --git a/3rdparty/poco/Util/src/SystemConfiguration.cpp b/3rdparty/poco/Util/src/SystemConfiguration.cpp
+index bcc18721..c8df93e3 100644
+--- a/3rdparty/poco/Util/src/SystemConfiguration.cpp
++++ b/3rdparty/poco/Util/src/SystemConfiguration.cpp
+@@ -106,7 +106,7 @@ bool SystemConfiguration::getRaw(const std::string& key, std::string& value) con
+ 			Poco::Environment::NodeId id;
+ 			Poco::Environment::nodeId(id);
+ 			char result[13];
+-			std::sprintf(result, "%02x%02x%02x%02x%02x%02x",
++			std::snprintf(result, sizeof(result), "%02x%02x%02x%02x%02x%02x",
+ 				id[0],
+ 				id[1],
+ 				id[2],
+diff --git a/3rdparty/poco/XML/src/CDATASection.cpp b/3rdparty/poco/XML/src/CDATASection.cpp
+index ef5431ba..8f38065d 100644
+--- a/3rdparty/poco/XML/src/CDATASection.cpp
++++ b/3rdparty/poco/XML/src/CDATASection.cpp
+@@ -67,7 +67,7 @@ Text* CDATASection::splitText(unsigned long offset)
+ {
+ 	Node* pParent = parentNode();
+ 	if (!pParent) throw DOMException(DOMException::HIERARCHY_REQUEST_ERR);
+-	int n = length() - offset;
++	int n = (int)(length() - offset);
+ 	Text* pNew = ownerDocument()->createCDATASection(substringData(offset, n));
+ 	deleteData(offset, n);
+ 	pParent->insertBefore(pNew, nextSibling())->release();
+diff --git a/3rdparty/poco/XML/src/ParserEngine.cpp b/3rdparty/poco/XML/src/ParserEngine.cpp
+index 7cb28a14..748be562 100644
+--- a/3rdparty/poco/XML/src/ParserEngine.cpp
++++ b/3rdparty/poco/XML/src/ParserEngine.cpp
+@@ -86,12 +86,12 @@ public:
+ 
+ 	int getLineNumber() const
+ 	{
+-		return XML_GetCurrentLineNumber(_parser);
++		return (int)(XML_GetCurrentLineNumber(_parser));
+ 	}
+ 		
+ 	int getColumnNumber() const
+ 	{
+-		return XML_GetCurrentColumnNumber(_parser);
++		return (int)(XML_GetCurrentColumnNumber(_parser));
+ 	}
+ 		
+ private:
+@@ -268,7 +268,7 @@ void ParserEngine::parse(const char* pBuffer, std::size_t size)
+ 	std::size_t processed = 0;
+ 	while (processed < size)
+ 	{
+-		const int bufferSize = processed + PARSE_BUFFER_SIZE < size ? PARSE_BUFFER_SIZE : size - processed;
++		const int bufferSize = (int)(processed + PARSE_BUFFER_SIZE < size ? PARSE_BUFFER_SIZE : size - processed);
+ 		if (!XML_Parse(_parser, pBuffer + processed, bufferSize, 0))
+ 			handleError(XML_GetErrorCode(_parser));
+ 		processed += bufferSize;
+diff --git a/3rdparty/poco/XML/src/Text.cpp b/3rdparty/poco/XML/src/Text.cpp
+index e94a079a..ac1d07a0 100644
+--- a/3rdparty/poco/XML/src/Text.cpp
++++ b/3rdparty/poco/XML/src/Text.cpp
+@@ -67,7 +67,7 @@ Text* Text::splitText(unsigned long offset)
+ {
+ 	Node* pParent = parentNode();
+ 	if (!pParent) throw DOMException(DOMException::HIERARCHY_REQUEST_ERR);
+-	int n = length() - offset;
++	int n = (int)(length() - offset);
+ 	Text* pNew = ownerDocument()->createTextNode(substringData(offset, n));
+ 	deleteData(offset, n);
+ 	pParent->insertBefore(pNew, nextSibling())->release();
+diff --git a/3rdparty/poco/XML/src/xmlparse.cpp b/3rdparty/poco/XML/src/xmlparse.cpp
+index 827a48c6..40f2f00a 100644
+--- a/3rdparty/poco/XML/src/xmlparse.cpp
++++ b/3rdparty/poco/XML/src/xmlparse.cpp
+@@ -699,7 +699,7 @@ generate_hash_secret_salt(void)
+ #if defined(_WIN32_WCE)
+   unsigned int seed = GetTickCount();
+ #else
+-  unsigned int seed = time(NULL) % UINT_MAX;
++  unsigned int seed = (unsigned int)(time(NULL) % UINT_MAX);
+ #endif
+   srand(seed);
+   return rand();
+@@ -1587,7 +1587,7 @@ XML_Parse(XML_Parser parser, const char *s, int len, int isFinal)
+     }
+ 
+     XmlUpdatePosition(encoding, positionPtr, end, &position);
+-    nLeftOver = s + len - end;
++    nLeftOver = (int)(s + len - end);
+     if (nLeftOver) {
+       if (buffer == NULL || nLeftOver > bufferLim - buffer) {
+         /* FIXME avoid integer overflow */
+@@ -2943,7 +2943,7 @@ storeAtts(XML_Parser parser, const ENCODING *enc,
+           */
+           unsigned char step = 0;
+           unsigned long mask = nsAttsSize - 1;
+-          j = uriHash & mask;  /* index into hash table */
++          j = (int)(uriHash & mask);  /* index into hash table */
+           while (nsAtts[j].version == version) {
+             /* for speed we compare stored hash values first */
+             if (uriHash == nsAtts[j].hash) {
+diff --git a/3rdparty/zlib/gzread.c b/3rdparty/zlib/gzread.c
+index bf4538eb..4932509a 100644
+--- a/3rdparty/zlib/gzread.c
++++ b/3rdparty/zlib/gzread.c
+@@ -27,7 +27,7 @@ local int gz_load(state, buf, len, have)
+ 
+     *have = 0;
+     do {
+-        ret = read(state->fd, buf + *have, len - *have);
++        ret = (int)(read(state->fd, buf + *have, len - *have));
+         if (ret <= 0)
+             break;
+         *have += ret;
+diff --git a/3rdparty/zlib/gzwrite.c b/3rdparty/zlib/gzwrite.c
+index aa767fbf..5ccd379d 100644
+--- a/3rdparty/zlib/gzwrite.c
++++ b/3rdparty/zlib/gzwrite.c
+@@ -81,7 +81,7 @@ local int gz_comp(state, flush)
+ 
+     /* write directly if requested */
+     if (state->direct) {
+-        got = write(state->fd, strm->next_in, strm->avail_in);
++        got = (int)(write(state->fd, strm->next_in, strm->avail_in));
+         if (got < 0 || (unsigned)got != strm->avail_in) {
+             gz_error(state, Z_ERRNO, zstrerror());
+             return -1;
+@@ -98,7 +98,7 @@ local int gz_comp(state, flush)
+         if (strm->avail_out == 0 || (flush != Z_NO_FLUSH &&
+             (flush != Z_FINISH || ret == Z_STREAM_END))) {
+             have = (unsigned)(strm->next_out - state->x.next);
+-            if (have && ((got = write(state->fd, state->x.next, have)) < 0 ||
++            if (have && ((got = (int)write(state->fd, state->x.next, have)) < 0 ||
+                          (unsigned)got != have)) {
+                 gz_error(state, Z_ERRNO, zstrerror());
+                 return -1;
+diff --git a/3rdparty/zlib/inflate.c b/3rdparty/zlib/inflate.c
+index 870f89bb..b51a8a50 100644
+--- a/3rdparty/zlib/inflate.c
++++ b/3rdparty/zlib/inflate.c
+@@ -1504,7 +1504,7 @@ z_streamp strm;
+ {
+     struct inflate_state FAR *state;
+ 
+-    if (strm == Z_NULL || strm->state == Z_NULL) return -1L << 16;
++    if (strm == Z_NULL || strm->state == Z_NULL) return -(1L << 16);
+     state = (struct inflate_state FAR *)strm->state;
+     return ((long)(state->back) << 16) +
+         (state->mode == COPY ? state->length :
+diff --git a/frameworks/ngrtl/libs/core/src/base64/cdecode.c b/frameworks/ngrtl/libs/core/src/base64/cdecode.c
+index 27eb8d04..e22fca1b 100644
+--- a/frameworks/ngrtl/libs/core/src/base64/cdecode.c
++++ b/frameworks/ngrtl/libs/core/src/base64/cdecode.c
+@@ -60,7 +60,7 @@ int base64_decode_block(const char* code_in, const int length_in, char* plaintex
+ 				{
+ 					state_in->step = step_a;
+ 					state_in->plainchar = *plainchar;
+-					return plainchar - plaintext_out;
++					return (int)(plainchar - plaintext_out);
+ 				}
+ 				fragment = (char)base64_decode_value(*codechar++);
+ 			} while (fragment < 0);
+@@ -71,7 +71,7 @@ int base64_decode_block(const char* code_in, const int length_in, char* plaintex
+ 				{
+ 					state_in->step = step_b;
+ 					state_in->plainchar = *plainchar;
+-					return plainchar - plaintext_out;
++					return (int)(plainchar - plaintext_out);
+ 				}
+ 				fragment = (char)base64_decode_value(*codechar++);
+ 			} while (fragment < 0);
+@@ -83,7 +83,7 @@ int base64_decode_block(const char* code_in, const int length_in, char* plaintex
+ 				{
+ 					state_in->step = step_c;
+ 					state_in->plainchar = *plainchar;
+-					return plainchar - plaintext_out;
++					return (int)(plainchar - plaintext_out);
+ 				}
+ 				fragment = (char)base64_decode_value(*codechar++);
+ 			} while (fragment < 0);
+@@ -95,7 +95,7 @@ int base64_decode_block(const char* code_in, const int length_in, char* plaintex
+ 				{
+ 					state_in->step = step_d;
+ 					state_in->plainchar = *plainchar;
+-					return plainchar - plaintext_out;
++					return (int)(plainchar - plaintext_out);
+ 				}
+ 				fragment = (char)base64_decode_value(*codechar++);
+ 			} while (fragment < 0);
+diff --git a/frameworks/ngrtl/libs/core/src/base64/cencode.c b/frameworks/ngrtl/libs/core/src/base64/cencode.c
+index d0e10833..fb252ce4 100644
+--- a/frameworks/ngrtl/libs/core/src/base64/cencode.c
++++ b/frameworks/ngrtl/libs/core/src/base64/cencode.c
+@@ -47,7 +47,7 @@ int base64_encode_block(const char* plaintext_in, int length_in, char* code_out,
+ 			{
+ 				state_in->result = result;
+ 				state_in->step = step_A;
+-				return codechar - code_out;
++				return (int)(codechar - code_out);
+ 			}
+ 			fragment = *plainchar++;
+ 			result = (fragment & 0x0fc) >> 2;
+@@ -58,7 +58,7 @@ int base64_encode_block(const char* plaintext_in, int length_in, char* code_out,
+ 			{
+ 				state_in->result = result;
+ 				state_in->step = step_B;
+-				return codechar - code_out;
++				return (int)(codechar - code_out);
+ 			}
+ 			fragment = *plainchar++;
+ 			result |= (fragment & 0x0f0) >> 4;
+@@ -69,7 +69,7 @@ int base64_encode_block(const char* plaintext_in, int length_in, char* code_out,
+ 			{
+ 				state_in->result = result;
+ 				state_in->step = step_C;
+-				return codechar - code_out;
++				return (int)(codechar - code_out);
+ 			}
+ 			fragment = *plainchar++;
+ 			result |= (fragment & 0x0c0) >> 6;
+@@ -109,6 +109,6 @@ int base64_encode_blockend(char* code_out, base64_encodestate* state_in)
+ 	}
+ 	*codechar++ = '\n';
+ 	
+-	return codechar - code_out;
++	return (int)(codechar - code_out);
+ }
+ 
+diff --git a/frameworks/ngrtl/libs/core/src/format.cpp b/frameworks/ngrtl/libs/core/src/format.cpp
+index a44f3818..add3aef6 100644
+--- a/frameworks/ngrtl/libs/core/src/format.cpp
++++ b/frameworks/ngrtl/libs/core/src/format.cpp
+@@ -72,11 +72,11 @@ std::string formatDurationSec(double dsec)
+ 	assert(0 <= s && s < 60);
+ 	char buf[32];
+ 	if ( h == 0 && m == 0 )
+-		sprintf(buf, "%s%us", sign, s);
++		snprintf(buf, sizeof(buf), "%s%us", sign, s);
+ 	else if ( h == 0 )
+-		sprintf(buf, "%s%u:%02us", sign, m, s);
++		snprintf(buf, sizeof(buf), "%s%u:%02us", sign, m, s);
+ 	else
+-		sprintf(buf, "%s%u:%02u:%02us", sign, h, m, s);
++		snprintf(buf, sizeof(buf), "%s%u:%02u:%02us", sign, h, m, s);
+ 	return buf;
+ }
+ 
+@@ -112,8 +112,8 @@ std::string
+ 	while(digitsNeededAfterDot > 0 && frac(round(d2 * pow(10.0, digitsNeededAfterDot))/10) == 0.0)
+ 		--digitsNeededAfterDot;
+ 	char buf1[10], buf2[32];
+-	sprintf(buf1, "%%.%df", digitsNeededAfterDot);
+-	sprintf(buf2, buf1, d2);
++	snprintf(buf1, sizeof(buf1), "%%.%df", digitsNeededAfterDot);
++	snprintf(buf2, sizeof(buf2), buf1, d2);
+ 	std::string result = buf2;
+ 	if ( prefixe3 != 0 )
+ 		result += prefixe3 > 0 ? ppos[prefixe3-1] : pneg[-prefixe3-1];
+@@ -171,7 +171,7 @@ std::string sprintfDouble(const char* formatString, double d)
+ 	const int kBufSize = 256;
+ 	char buf[kBufSize];
+ 
+-	int written = sprintf(buf, formatString, d);
++	int written = snprintf(buf, sizeof(buf), formatString, d);
+ 	if (written < 0)
+ 		return std::string();
+ 	else
+@@ -183,7 +183,7 @@ std::string sprintfDouble(const char* formatString, int widthOrPrecision, double
+ 	const int kBufSize = 256;
+ 	char buf[kBufSize];
+ 
+-	int written = sprintf(buf, formatString, widthOrPrecision, d);
++	int written = snprintf(buf, sizeof(buf), formatString, widthOrPrecision, d);
+ 	if (written < 0)
+ 		return std::string();
+ 	else
+@@ -195,7 +195,7 @@ std::string sprintfDouble(const char* formatString, int width, int precision, do
+ 	const int kBufSize = 256;
+ 	char buf[kBufSize];
+ 
+-	int written = sprintf(buf, formatString, width, precision, d);
++	int written = snprintf(buf, sizeof(buf), formatString, width, precision, d);
+ 	if (written < 0)
+ 		return std::string();
+ 	else
+diff --git a/frameworks/ngrtl/libs/core/src/json/serialize.cpp b/frameworks/ngrtl/libs/core/src/json/serialize.cpp
+index e9a9e32c..4e186b70 100644
+--- a/frameworks/ngrtl/libs/core/src/json/serialize.cpp
++++ b/frameworks/ngrtl/libs/core/src/json/serialize.cpp
+@@ -80,7 +80,7 @@ namespace JsonDetail
+ 				bool bOk = false;
+ 				if ( d == floor(d) && fabs(d) < 2e9 ) //if small integer printf with .0f
+ 				{
+-					sprintf(gbuf, "%.0f", d);
++					snprintf(gbuf, sizeof(gbuf), "%.0f", d);
+                     bool bAtofOk;
+                     bOk = ng::atof(gbuf, &bAtofOk) == d;
+                     bOk &= bAtofOk;
+@@ -88,7 +88,7 @@ namespace JsonDetail
+ 				const int c_maxFracDigits = 18;
+ 				for(int n = 0; !bOk && n <= c_maxFracDigits; ++n)
+ 				{
+-					sprintf(gbuf, "%.*g", n, d);
++					snprintf(gbuf, sizeof(gbuf), "%.*g", n, d);
+                     bool bAtofOk;
+                     bOk = (ng::atof(gbuf, &bAtofOk) == d);
+                     bOk &= bAtofOk;
+@@ -222,7 +222,7 @@ namespace JsonDetail
+ 					escape = "\\\\";
+ 				else if ( 0 <= *p1 && *p1 <= 0x1f )
+ 				{
+-					sprintf(buf, "\\u%04x", (int)*p1);
++					snprintf(buf, sizeof(buf), "\\u%04x", (int)*p1);
+ 					escape = buf;
+ 				}
+ 				if ( escape != NULL )
+diff --git a/frameworks/ngrtl/libs/core/src/json_var/json_stringify.cpp b/frameworks/ngrtl/libs/core/src/json_var/json_stringify.cpp
+index 4be80532..5766761e 100644
+--- a/frameworks/ngrtl/libs/core/src/json_var/json_stringify.cpp
++++ b/frameworks/ngrtl/libs/core/src/json_var/json_stringify.cpp
+@@ -80,7 +80,7 @@ namespace ng {
+ 					bool bOk = false;
+ 					if ( d == floor(d) && fabs(d) < 1e6 ) //if small integer printf with .0f
+ 					{
+-						sprintf(gbuf, "%.0f", d);
++						snprintf(gbuf, sizeof(gbuf), "%.0f", d);
+                         bool bAtofOk;
+ 						bOk = ng::atof(gbuf, &bAtofOk) == d;
+                         bOk &= bAtofOk;
+@@ -88,7 +88,7 @@ namespace ng {
+ 					const int c_maxFracDigits = 18;
+ 					for(int n = 0; !bOk && n <= c_maxFracDigits; ++n)
+ 					{
+-						sprintf(gbuf, "%.*g", n, d);
++						snprintf(gbuf, sizeof(gbuf), "%.*g", n, d);
+                         bool bAtofOk;
+                         bOk = (ng::atof(gbuf, &bAtofOk) == d);
+                         bOk &= bAtofOk;
+@@ -229,7 +229,7 @@ namespace ng {
+ 						escape = "\\\\";
+ 					else if ( 0 <= *p1 && *p1 <= 0x1f )
+ 					{
+-						sprintf(buf, "\\u%04x", (int)*p1);
++						snprintf(buf, sizeof(buf), "\\u%04x", (int)*p1);
+ 						escape = buf;
+ 					}
+ 					if ( escape != NULL )
+diff --git a/frameworks/ngrtl/libs/core/src/require.cpp b/frameworks/ngrtl/libs/core/src/require.cpp
+index 2dc881b8..9e4523cb 100644
+--- a/frameworks/ngrtl/libs/core/src/require.cpp
++++ b/frameworks/ngrtl/libs/core/src/require.cpp
+@@ -29,7 +29,7 @@ bool ngassert_android(const char* e, const char* fun, const char* file, int line
+ void require_exception_core(const char* expression, const char* file, int line, const char* function, const char* message)
+ {
+ 	char buf[2048]; //must be enough
+-	sprintf(buf, "cond: (%s) in %s, file: %s:#%d", expression, function, file, line);
++	snprintf(buf, sizeof(buf), "cond: (%s) in %s, file: %s:#%d", expression, function, file, line);
+ 	throw require_failed(message, buf);
+ }
+ 
+@@ -42,11 +42,11 @@ namespace {
+ 		{
+ 			char buf[2048];
+ 			if ( !bd )
+-				sprintf(buf, "Required condition not met. Msg: \"%s\"", msg);
++				snprintf(buf, sizeof(buf), "Required condition not met. Msg: \"%s\"", msg);
+ 			else if ( !bm )
+-				sprintf(buf, "Required condition not met, %s", det);
++				snprintf(buf, sizeof(buf), "Required condition not met, %s", det);
+ 			else
+-				sprintf(buf, "Required condition not met. Msg: \"%s\", %s", msg, det);
++				snprintf(buf, sizeof(buf), "Required condition not met. Msg: \"%s\", %s", msg, det);
+ 			return buf;
+ 		} else
+ 			return "Required condition not met.";
+diff --git a/frameworks/systeminfo/src/iosdeviceinfocollector.mm b/frameworks/systeminfo/src/iosdeviceinfocollector.mm
+index 87b33435..ef1fdd0b 100644
+--- a/frameworks/systeminfo/src/iosdeviceinfocollector.mm
++++ b/frameworks/systeminfo/src/iosdeviceinfocollector.mm
+@@ -298,7 +298,6 @@ std::vector<CameraInfo> IosDeviceInfoCollector::collectCameraInfo() {
+     std::vector<CameraInfo> cameraInfoVector;
+ 
+     NSArray *devices = [[NSArray alloc] init];// [AVCaptureDevice devicesWithMediaType:AVMediaTypeVideo];
+-    int i = 0;
+     for (AVCaptureDevice *device in devices)
+     {
+         CameraInfo cameraInfo;
+@@ -378,7 +377,6 @@ std::vector<CameraInfo> IosDeviceInfoCollector::collectCameraInfo() {
+ 
+         cameraInfoVector.push_back(cameraInfo);
+         
+-        i++;
+     }
+     return cameraInfoVector;
+ }

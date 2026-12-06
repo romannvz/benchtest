@@ -213,6 +213,17 @@ def assets():
         finish(disc, f"{img}/{name}.png")
 
 
+# ---------------------------------------------------------------- 8. drop the legacy launch-image block (Xcode: 'UILaunchImages has been deprecated')
+def launch_images():
+    p = f"{APP}/iOS-Info.plist.in"
+    s = read(p)
+    new, n = re.subn(r"\t<key>UILaunchImages</key>\n\t<array>.*?\n\t</array>\n", "", s, count=1, flags=re.S)
+    assert n == 1, "UILaunchImages block not found"
+    assert "UILaunchStoryboardName" in new  # the storyboard launch screen stays
+    write(p, new)
+    print("patched", p, "(UILaunchImages removed)")
+
+
 if __name__ == "__main__":
     assert os.path.isdir(f"{ROOT}/{APP}"), "run from the upstream checkout root"
     theme_xml()
@@ -222,4 +233,5 @@ if __name__ == "__main__":
     headers()
     buttons()
     assets()
+    launch_images()
     print("modern UI patches applied")

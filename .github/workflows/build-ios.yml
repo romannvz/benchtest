@@ -25,10 +25,16 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Pin CMake 3.31 (CMake 4.x breaks the old Kishonti toolchain files)
+        run: |
+          python -m pip install "cmake==3.31.6"
+          hash -r
+
       - name: Tool versions
         run: |
           xcodebuild -version
-          cmake --version || brew install cmake
+          which cmake
+          cmake --version
           python --version
           df -h /
 

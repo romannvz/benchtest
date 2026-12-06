@@ -25,6 +25,18 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Patch iOS toolchain (exec_program is an error since CMake policy CMP0153)
+        run: |
+          python - <<'PY'
+          p = "frameworks/cmake-utils/cmake/toolchain/ios.cmake"
+          s = open(p, encoding="utf-8").read()
+          old = "exec_program(uname ARGS -r OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_VERSION)"
+          new = "execute_process(COMMAND uname -r OUTPUT_VARIABLE CMAKE_HOST_SYSTEM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)"
+          assert old in s
+          open(p, "w", encoding="utf-8").write(s.replace(old, new))
+          PY
+          grep -n "execute_process(COMMAND uname" frameworks/cmake-utils/cmake/toolchain/ios.cmake
+
       - name: Pin CMake 3.31 (CMake 4.x breaks the old Kishonti toolchain files)
         run: |
           python -m pip install "cmake==3.31.6"

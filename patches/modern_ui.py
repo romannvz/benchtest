@@ -456,6 +456,62 @@ def test_screen():
     sub_once(p, "self.LoadingStrip.frame = CGRectMake(0, (int)", "self.LoadingStrip.frame = CGRectMake(notch, (int)")
 
 
+# ---------------------------------------------------------------- 4f. popups, login fields, info cells, about icons, missing strings
+def polish():
+    # attribute popup ("?"): themed rows instead of black ones, values visible
+    p = f"{APP}/src/Controls/APPDeviceDetailAttributesVC.mm"
+    sub_once(p, "    [cell.textLabel setTextColor:[THTheme getColorNamed:@\"MainColor\"]];\n",
+        "    cell.backgroundColor = [THTheme getColorNamed:@\"BackColor\"];\n"
+        "    cell.contentView.backgroundColor = [THTheme getColorNamed:@\"BackColor\"];\n"
+        "    [cell.textLabel setTextColor:[THTheme getColorNamed:@\"MainColor\"]];\n"
+        "    [cell.textLabel setFont:[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]];\n"
+        "    [cell.detailTextLabel setTextColor:[THTheme getColorNamed:@\"TextSettingsBaseColor\"]];\n"
+        "    [cell.detailTextLabel setFont:[UIFont systemFontOfSize:13]];\n")
+    # info page: the "Device" row is a soft highlight, not a saturated block
+    p = f"{APP}/src/Cells/APPDeviceinfoCell.mm"
+    old = """        [self.titleLabel setTextColor:[THTheme getColorNamed:@"TextHeaderColor"]];
+        [self setBackgroundColor:[THTheme getColorNamed:@"MainColor"]];
+        [self.icon setImage:[THTheme imageNamed:self.iconName withTintColorName:@"BackColor"]];
+        [self.minor setTextColor:[THTheme getColorNamed:@"TextHeaderColor"]];
+        [self.subtitleLabel setTextColor:[THTheme getColorNamed:@"TextHeaderColor"]];"""
+    new = """        [self.titleLabel setTextColor:[THTheme getColorNamed:@"TextInfoCellTitleColor"]];
+        [self setBackgroundColor:[THTheme getColorNamed:@"ListHighlightBackColor"]];
+        [self.icon setImage:[THTheme imageNamed:self.iconName withTintColorName:@"MainColor"]];
+        [self.minor setTextColor:[THTheme getColorNamed:@"TextInfoCellMinorColor"]];
+        [self.subtitleLabel setTextColor:[THTheme getColorNamed:@"TextInfoCellMajorColor"]];"""
+    sub_once(p, old, new)
+    # settings: login fields look like the other inputs
+    p = f"{APP}/src/Pages/APPSettingsViewController.mm"
+    sub_once(p, "    for (UITextField *field in @[self.widthInput, self.heightInput]) {",
+             "    for (UITextField *field in @[self.widthInput, self.heightInput, self.usernameInput, self.passwirdInput]) {\n"
+             "        if (field == nil) continue;")
+    sub_once(p, "        field.textAlignment = NSTextAlignmentCenter;\n",
+             "        if (field == self.widthInput || field == self.heightInput) field.textAlignment = NSTextAlignmentCenter;\n"
+             "        field.textColor = [THTheme getColorNamed:@\"TextSettingsBaseColor\"];\n")
+    # about: Google+ and Vimeo are gone
+    p = f"{APP}/src/Pages/APPFindOutMorePage.mm"
+    sub_once(p, "    [self.desc setTextColor:[THTheme getColorNamed:@\"TextSettingsBaseColor\"]];\n",
+        "    for (UIButton *link in self.communitySiteLinks) {\n"
+        "        NSArray *acts = [link actionsForTarget:self forControlEvent:UIControlEventTouchUpInside];\n"
+        "        if ([acts containsObject:@\"gplusClick:\"] || [acts containsObject:@\"vimeoClick:\"]) link.hidden = YES;\n"
+        "    }\n"
+        "    [self.desc setTextColor:[THTheme getColorNamed:@\"TextSettingsBaseColor\"]];\n")
+    # missing "<test>_fixed_desc" strings (shown raw in the test list): reuse the offscreen description
+    for f in sorted(glob.glob("frameworks/localization/translated/strings_*.xml")):
+        x = read(f)
+        add = []
+        for key in re.findall(r'<string name="([a-z0-9_]+)_fixed(?:_wqhd)?_off_desc">', x):
+            new_key = f"{key}_fixed_desc"
+            if f'name="{new_key}"' in x:
+                continue
+            m = re.search(rf'<string name="{key}_fixed(?:_wqhd)?_off_desc">(.*?)</string>', x, re.S)
+            add.append(f'  <string name="{new_key}">{m.group(1)}</string>\n')
+        if add:
+            assert "</resources>" in x
+            write(f, x.replace("</resources>", "".join(add) + "</resources>", 1))
+            print("patched", f, len(add), "strings")
+
+
 if __name__ == "__main__":
     assert os.path.isdir(f"{ROOT}/{APP}"), "run from the upstream checkout root"
     theme_xml()
@@ -466,6 +522,7 @@ if __name__ == "__main__":
     start_control()
     settings()
     test_screen()
+    polish()
     headers()
     buttons()
     assets()

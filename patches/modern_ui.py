@@ -82,8 +82,8 @@ def theme_xml():
 
     s = re.sub(r'(<font name="[^"]+" type=")([^"]+)(")', font, s)
     # bigger touch targets / calmer rhythm
-    s = s.replace('<int name="CellHeight" value="61"/>', '<int name="CellHeight" value="68"/>')
-    s = s.replace('<int name="TabBarHeight" value="67"/>', '<int name="TabBarHeight" value="62"/>')
+    s = s.replace('<int name="CellHeight" value="61"/>', '<int name="CellHeight" value="60"/>')
+    s = s.replace('<int name="TabBarHeight" value="67"/>', '<int name="TabBarHeight" value="52"/>')
     # buttons: accent fill, white text (THButton uses these)
     s = s.replace('<color name="Button_Background_Default" hex="#ff123456"/>',
                   f'<color name="Button_Background_Default" hex="{ACCENT}"/>')
@@ -91,8 +91,48 @@ def theme_xml():
                   '<color name="Button_Background_Pressed" hex="#ff3a6fd6"/>')
     s = s.replace('<color name="Button_Foreground_Default" hex="#ff54abe7"/>',
                   '<color name="Button_Foreground_Default" hex="#ffffffff"/>')
+    s = add_dark_variants(s)
     write(p, s)
     print("patched", p)
+
+
+LIGHT_OVERRIDE = {
+    "NavBarColor": BG, "TabBarColor": BG, "TabBarSeparatorColor": SEP, "TabBarShadowColor": SEP,
+    "TextHeaderColor": INK, "TextTabBarNormalColor": INK2, "TextTabBarHighlightColor": ACCENT,
+    "TextStartBtnColor": "#ffffffff", "TextLoadingScreenTitleColor": INK, "HomeBaseColor": GROUP,
+    "TextBoxBackColor": GROUP,
+}
+BG_D, GROUP_D, SEP_D = "#ff0b0b0d", "#ff1c1c1e", "#ff38383a"
+INK_D, INK2_D, ACCENT_D = "#fff2f2f7", "#ff98989f", "#ff6ea1ff"
+DARK_BY_NAME = {
+    "BackColor": BG_D, "NavBarColor": BG_D, "TabBarColor": "#ff151518", "TabBarSeparatorColor": SEP_D,
+    "TabBarShadowColor": SEP_D, "HomeBaseColor": GROUP_D, "CellHeaderSeparatorColor": BG_D,
+    "CompareHighlightBackColor": BG_D, "CompareBackColor": BG_D, "SwitchBackColor": BG_D,
+    "TextBoxBackColor": GROUP_D, "TextHeaderColor": INK_D, "TextTabBarHighlightColor": ACCENT_D,
+    "TextTabBarNormalColor": INK2_D, "MainColor": ACCENT_D, "TextLoadingScreenTitleColor": INK_D,
+    "Diagram_Background": BG_D, "Diagram_Text_Color": INK_D, "LineChart_TextColor": INK_D,
+    "Dropdown_BackColor": GROUP_D, "TextBoxDisabledBackColor": GROUP_D,
+}
+DARK_BY_HEX = {
+    INK: INK_D, INK2: INK2_D, GROUP: GROUP_D, SEP: SEP_D, "#ffeef3ff": "#ff17203a",
+    "#ffdce7ff": "#ff22305a", "#ffb9ceff": "#ff2d4278", ACCENT_DARK: "#ff8fb2ff",
+    "#ffc7c7cc": "#ff48484a", "#ffe1e1e1": "#ff3a3a3c", "#ff777777": INK2_D,
+    "#ff303030": "#ffd0d0d5", "#88303030": "#88d0d0d5", "#ff505050": INK_D,
+}
+
+
+def add_dark_variants(s):
+    """Light/dark theme: every <color> gets a dark="..." attribute (THTheme turns it into a dynamic UIColor)."""
+    def color(m):
+        name, hexv = m.group(2), m.group(3)
+        if name in LIGHT_OVERRIDE:
+            hexv = LIGHT_OVERRIDE[name]
+        dark = DARK_BY_NAME.get(name) or DARK_BY_HEX.get(hexv.lower())
+        out = f'{m.group(1)}{hexv}"'
+        if dark:
+            out += f' dark="{dark}"'
+        return out
+    return re.sub(r'(<color name="([^"]+)" hex=")(#[0-9a-fA-F]{6,8})"', color, s)
 
 
 # ---------------------------------------------------------------- 2. system fonts in the theme parser
@@ -116,6 +156,23 @@ def theme_fonts():
         }
         [_loadedResources setObject:themeFont forKey:attributeDict[@"name"]];"""
     sub_once(p, old, new)
+    old = """        [_loadedResources setObject:[THTheme colorWithHexString:attributeDict[@"hex"]]"""
+    s2 = read(p)
+    i = s2.index(old)
+    j = s2.index("];", i) + 2
+    stmt = s2[i:j]
+    assert "forKey:attributeDict[@\"name\"]" in stmt, stmt
+    new = """        UIColor *lightColor = [THTheme colorWithHexString:attributeDict[@"hex"]];
+        UIColor *themeColor = lightColor;
+        if (attributeDict[@"dark"] != nil) {
+            UIColor *darkColor = [THTheme colorWithHexString:attributeDict[@"dark"]];
+            themeColor = [UIColor colorWithDynamicProvider:^UIColor * _Nonnull(UITraitCollection * _Nonnull tc) {
+                return tc.userInterfaceStyle == UIUserInterfaceStyleDark ? darkColor : lightColor;
+            }];
+        }
+        [_loadedResources setObject:themeColor forKey:attributeDict[@"name"]];"""
+    write(p, s2.replace(stmt, new, 1))
+    print("patched dynamic colours")
 
 
 # ---------------------------------------------------------------- 3. status bar visible (clock + battery %), light content
@@ -123,23 +180,167 @@ def status_bar():
     p = f"{APP}/src/Common/NUIMainViewController.mm"
     sub_once(p, "- (BOOL)prefersStatusBarHidden\n{\n    return YES;\n}",
              "- (BOOL)prefersStatusBarHidden\n{\n    return NO;\n}\n\n"
-             "- (UIStatusBarStyle)preferredStatusBarStyle\n{\n    return UIStatusBarStyleLightContent;\n}")
+             "- (UIStatusBarStyle)preferredStatusBarStyle\n{\n    return UIStatusBarStyleDefault;\n}")
     sub_once(f"{APP}/iOS-Info.plist.in", "<key>UIStatusBarHidden</key>\n\t<true/>",
              "<key>UIStatusBarHidden</key>\n\t<false/>")
 
 
-# ---------------------------------------------------------------- 4. safe-area bands match the chrome
+# ---------------------------------------------------------------- 4. safe-area bands follow the theme (light/dark)
 def bands():
-    p = f"{APP}/src/Xibs/TheStoryboard.storyboard"
+    p = f"{APP}/src/Common/NUIMainViewController.mm"
+    old = "    self.alertViews = [[NSMutableArray alloc] init];\n"
+    new = old + """
+    // top/bottom safe-area bands follow the theme instead of the fixed dark storyboard colour
+    UIColor *bandColor = [THTheme getColorNamed:@"BackColor"];
+    self.view.backgroundColor = bandColor;
+    for (UIView *v1 in self.view.subviews) {
+        v1.backgroundColor = bandColor;
+        for (UIView *v2 in v1.subviews) v2.backgroundColor = bandColor;
+    }
+"""
+    sub_once(p, old, new)
     s = read(p)
-    # old dark grey (#242222 / #232221) -> chrome #0e1014
-    old1 = 'red="0.14117647059999999" green="0.13725490200000001" blue="0.1333333333"'
-    old2 = 'red="0.13725490200000001" green="0.1333333333" blue="0.12941176469999999"'
-    new = 'red="0.054901960784313725" green="0.062745098039215685" blue="0.078431372549019607"'
-    n = s.count(old1) + s.count(old2)
-    assert n >= 3, n
-    write(p, s.replace(old1, new).replace(old2, new))
-    print("patched", p, n)
+    if '#import "Common/THTheme.h"' not in s and '#import "THTheme.h"' not in s:
+        sub_once(p, '#import "Common/NUIMainViewController.h"', '#import "Common/NUIMainViewController.h"\n#import "Common/THTheme.h"')
+    p = f"{APP}/src/Common/NUIRootViewController.mm"
+    sub_once(p, "    self.TabBarContainer.backgroundColor = [THTheme getColorNamed:@\"BackColor\"];\n",
+             "    self.TabBarContainer.backgroundColor = [THTheme getColorNamed:@\"TabBarColor\"];\n"
+             "    self.view.backgroundColor = [THTheme getColorNamed:@\"BackColor\"];\n")
+    # rebuild the (statically tinted) tab bar images when the appearance flips
+    sub_once(p, "- (void)didReceiveMemoryWarning",
+             "- (void)traitCollectionDidChange:(UITraitCollection *)previous\n{\n"
+             "    [super traitCollectionDidChange:previous];\n"
+             "    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle && self.TabBar != nil) {\n"
+             "        NSInteger sel = self.TabBar.SelectedItem;\n"
+             "        [self setupTabbar];\n"
+             "        [self.TabBar selectBtn:sel];\n"
+             "    }\n}\n\n- (void)didReceiveMemoryWarning")
+    # compact tab bar container
+    p = f"{APP}/src/Xibs/TheStoryboard.storyboard"
+    sub_once(p, 'relation="lessThanOrEqual" constant="70" id="EMk-TS-3iV"', 'relation="lessThanOrEqual" constant="50" id="EMk-TS-3iV"')
+
+
+# ---------------------------------------------------------------- 4b. compact tab bar: small icons, flat selected state
+def tabbar():
+    p = f"{APP}/src/Xibs/CustomTabBar.xib"
+    s = read(p)
+    n_icon = len(re.findall(r'(<constraint firstAttribute="(?:width|height)" constant=")35(" id=")', s))
+    assert n_icon == 10, n_icon
+    s = re.sub(r'(<constraint firstAttribute="(?:width|height)" constant=")35(" id=")', r'\g<1>22\2', s)
+    n_lab = len(re.findall(r'<constraint firstAttribute="height" constant="20" id="', s))
+    assert n_lab == 5, n_lab
+    s = s.replace('<constraint firstAttribute="height" constant="20" id="', '<constraint firstAttribute="height" constant="14" id="')
+    n_top = len(re.findall(r'secondAttribute="top" constant="8" id="', s))
+    assert n_top == 5, n_top
+    s = s.replace('secondAttribute="top" constant="8" id="', 'secondAttribute="top" constant="3" id="')
+    assert 'id="rkt-eQ-UdT"' in s and 'constant="2" id="Yn9-a8-dUG"' in s
+    s = s.replace('<constraint firstAttribute="height" constant="3" id="rkt-eQ-UdT"/>', '<constraint firstAttribute="height" constant="1" id="rkt-eQ-UdT"/>')
+    s = s.replace('constant="2" id="Yn9-a8-dUG"', 'constant="0" id="Yn9-a8-dUG"')
+    s = s.replace('type="system" pointSize="9"', 'type="system" pointSize="10"')
+    write(p, s)
+    print("patched", p)
+
+    p = f"{APP}/src/Controls/NUICustomTB.mm"
+    s = read(p)
+    # no filled blocks for the selected tab: only icon + label take the accent colour
+    s, n = re.subn(r'\n[ \t]*\[self\.(?:Home|Results?|Compare|Info|SignIn)(?:Back|Addition)\s+setBackgroundColor:selectedColor\];', '', s)
+    assert n == 10, n
+    s, n = re.subn(r'\n[ \t]*\[self\.ColoredLine setBackgroundColor:selectedColor\];', '', s)
+    assert n == 5, n
+    assert s.count('withTintColorName:@"TabBarColor"') == 6 and s.count('withTintColorName:@"BackColor"') == 5, (s.count('withTintColorName:@"TabBarColor"'), s.count('withTintColorName:@"BackColor"'))
+    s = s.replace('withTintColorName:@"TabBarColor"', 'withTintColorName:@"MainColor"')
+    s = s.replace('withTintColorName:@"BackColor"', 'withTintColorName:@"TextTabBarNormalColor"')
+    s, n = re.subn(r'\n[ \t]*selectedColor = \[THTheme getColorNamed:@"MainColor"\];', '', s)
+    assert n == 5, n
+    assert 'UIColor* selectedColor;\n' in s
+    s = s.replace('    UIColor* selectedColor;\n', '')
+    # first-time setup block (Home highlighted) -> same flat style
+    for old in ('    [self.HomeBack setBackgroundColor:[THTheme getColorNamed:@"MainColor"]];\n',
+                '    [self.HomeAddition setBackgroundColor:[THTheme getColorNamed:@"MainColor"]];\n'):
+        assert old in s, old
+        s = s.replace(old, '')
+    old = 'UIColor* placeholderColor = [THTheme getColorNamed:@"TabBarSeparatorColor"];'
+    assert old in s
+    s = s.replace(old, 'UIColor* placeholderColor = [THTheme getColorNamed:@"TabBarColor"];')
+    s = s.replace('[self.ColoredLine setBackgroundColor:[THTheme getColorNamed:@"MainColor"]];', '[self.ColoredLine setBackgroundColor:[THTheme getColorNamed:@"TabBarShadowColor"]];')
+    s = s.replace('    [self.ColoredLine setBackgroundColor:normalColor];\n}', '    [self.ColoredLine setBackgroundColor:[THTheme getColorNamed:@"TabBarShadowColor"]];\n}')
+    write(p, s)
+    print("patched", p)
+
+
+# ---------------------------------------------------------------- 4c. Start / test selection control: smaller, flat
+def start_control():
+    p = f"{APP}/src/Controls/APPMainControl.mm"
+    s = read(p)
+    old = "CGFloat sideRadius = MIN(sideRadiusX, sideRadiusY);"
+    assert s.count(old) == 1
+    s = s.replace(old, "CGFloat sideRadius = MIN(sideRadiusX, sideRadiusY) * 0.78f;")
+    old = "self.sideRadius = MIN(sideRadiusX, sideRadiusY);"
+    assert s.count(old) == 1
+    s = s.replace(old, "self.sideRadius = MIN(sideRadiusX, sideRadiusY) * 0.78f;")
+    s = s.replace("self.mainFontFactor = 36.0f/320.0f;", "self.mainFontFactor = 30.0f/320.0f;")
+    s = s.replace("self.sideFontFactor = 18.0f/320.0f;", "self.sideFontFactor = 15.0f/320.0f;")
+    write(p, s)
+    print("patched", p)
+    p = f"{APP}/src/Pages/APPHomeViewController.mm"
+    sub_once(p, '[self.mainControl setBackColor:[THTheme getColorNamed:@"SeparatorColor"]];',
+             '[self.mainControl setBackColor:[THTheme getColorNamed:@"ListBackColor"]];')
+    sub_once(p, '[self.mainControl setSideColor:[THTheme getColorNamed:@"TabBarColor"]];',
+             '[self.mainControl setSideColor:[THTheme getColorNamed:@"TextHeaderCellTitleColor"]];')
+
+
+# ---------------------------------------------------------------- 4d. Force brightness really applies + settings controls look
+def settings():
+    p = f"{APP}/src/Pages/APPSettingsViewController.mm"
+    sub_once(p, "@implementation APPSettingsViewController",
+        """// The engine only forwards "brightness" in the test descriptor and never applies it, so do it here.
+static CGFloat gOriginalBrightness = -1.0;
+static void APPApplyForcedBrightness(BOOL on, NSInteger segment)
+{
+    if (on) {
+        if (gOriginalBrightness < 0) gOriginalBrightness = [UIScreen mainScreen].brightness;
+        [UIScreen mainScreen].brightness = MAX(0.05, segment / 4.0);
+    } else if (gOriginalBrightness >= 0) {
+        [UIScreen mainScreen].brightness = gOriginalBrightness;
+        gOriginalBrightness = -1.0;
+    }
+}
+
+@implementation APPSettingsViewController""")
+    # default 50 % instead of 0 %
+    sub_once(p, "    [self.brightnessSelector setSelectedSegmentIndex:[[NSUserDefaults standardUserDefaults] integerForKey:APP_UserPreference_BrightnessValue]];",
+        "    NSNumber *storedBrightness = [[NSUserDefaults standardUserDefaults] objectForKey:APP_UserPreference_BrightnessValue];\n"
+        "    [self.brightnessSelector setSelectedSegmentIndex:storedBrightness ? [storedBrightness integerValue] : 2];")
+    sub_once(p, "    [NUIAppData getService]->setCustomBrightness([self.brightnessSelector selectedSegmentIndex] / 4.0);\n}\n\n- (IBAction)showDesktopValueChanged",
+        "    [NUIAppData getService]->setCustomBrightness([self.brightnessSelector selectedSegmentIndex] / 4.0);\n"
+        "    APPApplyForcedBrightness([self.brightnessSwitch isOn], [self.brightnessSelector selectedSegmentIndex]);\n}\n\n- (IBAction)showDesktopValueChanged")
+    sub_once(p, "        [NUIAppData getService]->setCustomBrightness(-1);\n    }\n    [userDefaults synchronize];\n    \n    [self setupBrightness];",
+        "        [NUIAppData getService]->setCustomBrightness(-1);\n    }\n    APPApplyForcedBrightness([self.brightnessSwitch isOn], [self.brightnessSelector selectedSegmentIndex]);\n"
+        "    [userDefaults synchronize];\n    \n    [self setupBrightness];")
+    # upstream bug: the "endless" switch handler read the brightness switch
+    sub_once(p, "[userDefaults setBool:[self.brightnessSwitch isOn] forKey:APP_UserPreference_Endless];\n    [NUIAppData getService]->setEndlessTestRun([self.brightnessSwitch isOn]);",
+             "[userDefaults setBool:[self.endlessSwitch isOn] forKey:APP_UserPreference_Endless];\n    [NUIAppData getService]->setEndlessTestRun([self.endlessSwitch isOn]);")
+    # themed inputs and segmented control
+    sub_once(p, "    [self.endlessSwitch setOnTintColor:[THTheme getColorNamed:@\"MainColor\"]];\n    \n}",
+        """    [self.endlessSwitch setOnTintColor:[THTheme getColorNamed:@"MainColor"]];
+
+    for (UITextField *field in @[self.widthInput, self.heightInput]) {
+        field.borderStyle = UITextBorderStyleNone;
+        field.backgroundColor = [THTheme getColorNamed:@"TextBoxBackColor"];
+        field.layer.cornerRadius = 8.0;
+        field.layer.borderWidth = 1.0;
+        field.layer.borderColor = [[THTheme getColorNamed:@"TextBoxBorderColor"] CGColor];
+        field.textAlignment = NSTextAlignmentCenter;
+    }
+    self.brightnessSelector.selectedSegmentTintColor = [THTheme getColorNamed:@"MainColor"];
+    [self.brightnessSelector setTitleTextAttributes:@{NSForegroundColorAttributeName:[UIColor whiteColor]} forState:UIControlStateSelected];
+    [self.brightnessSelector setTitleTextAttributes:@{NSForegroundColorAttributeName:[THTheme getColorNamed:@"TextSettingsBaseColor"]} forState:UIControlStateNormal];
+    self.brightnessSelector.backgroundColor = [THTheme getColorNamed:@"ListBackColor"];
+}""")
+    # unified smoother button corners
+    s = read(p)
+    s = s.replace("setCornerRadius:4.0]", "setCornerRadius:10.0]")
+    write(p, s)
 
 
 # ---------------------------------------------------------------- 5. section headers: quiet, grouped-list style
@@ -230,6 +431,9 @@ if __name__ == "__main__":
     theme_fonts()
     status_bar()
     bands()
+    tabbar()
+    start_control()
+    settings()
     headers()
     buttons()
     assets()

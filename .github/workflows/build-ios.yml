@@ -52,6 +52,18 @@ jobs:
           old = "this->_pTarget        = delegate._pTarget;"
           assert old in s
           open(p, "w", encoding="utf-8").write(s.replace(old, "// removed: _pTarget does not exist"))
+          # Poco NetSSL/Crypto need an old OpenSSL (TLSv1_method) and are not used by the app -> skip them
+          p = "3rdparty/poco/CMakeLists.txt"
+          s = open(p, encoding="utf-8").read()
+          old = "if(OPENSSL_FOUND)\n    include_directories"
+          assert old in s
+          s = s.replace(old, "if(FALSE)\n    include_directories")
+          # also skip Poco modules a benchmark app does not need (fewer old-code compile errors)
+          for mod in ("MONGODB", "PDF", "DATA", "ZIP"):
+              o = "set(DISABLE_%s OFF CACHE" % mod
+              assert o in s, mod
+              s = s.replace(o, "set(DISABLE_%s ON CACHE" % mod)
+          open(p, "w", encoding="utf-8").write(s)
           PY
           grep -n "execute_process(COMMAND uname" frameworks/cmake-utils/cmake/toolchain/ios.cmake
 
